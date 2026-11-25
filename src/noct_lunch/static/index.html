@@ -95,7 +95,11 @@ function render() {
         <button data-a="start" ${run?'disabled':''}>起動</button>
         <button data-a="stop" ${run?'':'disabled'}>停止</button>
         <button data-a="restart" ${run?'':'disabled'}>再起動</button>
-        <button data-a="log">ログ</button><button data-a="edit">編集</button><button data-a="del">削除</button>
+        <button data-a="log">ログ</button>
+        <button data-a="open-explorer" title="作業フォルダをエクスプローラで開く">📁</button>
+        <button data-a="open-terminal" title="作業フォルダでターミナルを開く">&gt;_</button>
+        <button data-a="edit">編集</button>
+        <button data-a="del">削除</button>
       </div>
       ${stats ? `<div class="stats">${stats}</div>` : ''}
     </div>`;
@@ -161,6 +165,7 @@ $('#list').addEventListener('click', async ev => {
     if (a === 'edit') return openEdit(p);
     if (a === 'log') { logId = id; logText = null; $('#log-title').textContent = p.name; $('#log').showModal(); return loadLog(); }
     if (a === 'del') { if (!confirm(`「${p.name}」を削除しますか?(実行中なら停止します)`)) return; await api('DELETE', `/api/programs/${id}`); }
+    else if (a.startsWith('open-')) await api('POST', `/api/programs/${id}/${a}`);
     else { b.disabled = true; await api('POST', `/api/programs/${id}/${a}`); }
     $('#err').textContent = '';
   } catch (e) { $('#err').textContent = e.message; }

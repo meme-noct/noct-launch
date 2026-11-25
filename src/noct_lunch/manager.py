@@ -7,6 +7,7 @@ import ctypes
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import threading
@@ -18,12 +19,20 @@ from pathlib import Path
 import psutil
 from pydantic import BaseModel, Field
 
+from . import foreground
 from .jobobject import JobObject
 
 
 def default_home() -> Path:
-    return Path(os.environ.get("NOCT_LUNCH_HOME", Path.home() / ".noct-lunch"))
+    # 既定はリポジトリ直下の data/(src/noct_lunch/manager.py の2つ上がリポジトリ)
+    return Path(
+        os.environ.get("NOCT_LUNCH_HOME", Path(__file__).resolve().parents[2] / "data")
+    )
 
+
+# 作業フォルダを開いたあと前面に出すウィンドウのクラス名
+_EXPLORER_CLASSES = {"CabinetWClass"}
+_TERMINAL_CLASSES = {"CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass"}
 
 HISTORY_LEN = 60  # samples kept per program
 SAMPLE_INTERVAL = 2.0  # seconds
@@ -296,6 +305,38 @@ class Manager:
                 runs = [r for r in self._runs.values() if r.proc.poll() is None]
             for r in runs:
                 self._sample_one(r)
+
+    def _workdir(self, pid: str) -> str:
+        """起動時と同じ作業フォルダ(未設定ならコマンドの親フォルダ)。無ければ RuntimeError。"""
+        prog = self.get(pid)
+        d = prog.cwd or default_cwd(prog.command)
+        if not d:
+            raise RuntimeError("作業フォルダが未設定です")
+        if not os.path.isdir(d):
+            raise RuntimeError(f"作業フォルダが存在しません: {d}")
+        return d
+
+    def open_explorer(self, pid: str) -> None:
+        d = self._workdir(pid)
+        before = foreground.snapshot(_EXPLORER_CLASSES)
+        # Job Object には入れない(ランチャー終了後もウィンドウを残す)
+        os.startfile(d)
+        # 既に開いているフォルダは新規ウィンドウにならないので、タイトル(フォルダ名)でも探す
+        foreground.front_new_window(
+            _EXPLORER_CLASSES, before, title=Path(d).name or None
+        )
+
+    def open_terminal(self, pid: str) -> None:
+        d = self._workdir(pid)
+        before = foreground.snapshot(_TERMINAL_CLASSES)
+        if shutil.which("wt"):
+            subprocess.Popen(["wt", "-d", d])
+        else:
+            # Windows Terminal が無ければ新しいコンソールで cmd を開く
+            subprocess.Popen(
+                ["cmd.exe"], cwd=d, creationflags=subprocess.CREATE_NEW_CONSOLE
+            )
+        foreground.front_new_window(_TERMINAL_CLASSES, before)
 
     def read_log(self, pid: str, max_bytes: int = 64 * 1024) -> str:
         self.get(pid)

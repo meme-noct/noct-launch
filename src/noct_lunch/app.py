@@ -109,6 +109,16 @@ def restart(pid: str):
     return _guard(manager.restart, pid)
 
 
+@app.post("/api/programs/{pid}/open-explorer")
+def open_explorer(pid: str):
+    return _guard(manager.open_explorer, pid)
+
+
+@app.post("/api/programs/{pid}/open-terminal")
+def open_terminal(pid: str):
+    return _guard(manager.open_terminal, pid)
+
+
 @app.get("/api/programs/{pid}/log", response_class=PlainTextResponse)
 def log(pid: str, max_bytes: int = 65536):
     try:
