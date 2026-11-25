@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import psutil
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import foreground
 from .jobobject import JobObject
@@ -85,6 +85,16 @@ class ProgramIn(BaseModel):
     cwd: str = ""
     env: dict[str, str] = {}
     stop_timeout: float = Field(default=30.0, ge=0, le=60)
+    # UI から別タブで開くリンク先。空なら無し。javascript: 等を防ぐため http(s) のみ許可
+    url: str = ""
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, v: str) -> str:
+        v = v.strip()
+        if v and not re.match(r"https?://\S+$", v, re.IGNORECASE):
+            raise ValueError("URL は http:// または https:// で始めてください")
+        return v
 
 
 class Program(ProgramIn):

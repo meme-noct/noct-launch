@@ -6,30 +6,32 @@
 <title>noct-lunch</title>
 <style>
   :root { color-scheme: light dark; --bd: #8884; --ok:#2a9d4a; --ng:#d6453d; --mu:#888; }
-  body { font: 14px/1.5 system-ui, "Yu Gothic UI", sans-serif; margin: 0; padding: 16px; max-width: 1000px; margin-inline: auto; }
+  body { font: 16px/1.5 system-ui, "Yu Gothic UI", sans-serif; margin: 0; padding: 16px; max-width: 1100px; margin-inline: auto; }
   header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
-  h1 { font-size: 18px; margin:0; }
+  h1 { font-size: 20px; margin:0; }
   button { font: inherit; padding: 3px 10px; border:1px solid var(--bd); border-radius:6px; background:transparent; color:inherit; cursor:pointer; }
+  a.btn { font: inherit; padding: 3px 10px; border:1px solid var(--bd); border-radius:6px; color:inherit; text-decoration:none; }
+  a.btn:hover { background:#8882; }
   button:hover:not(:disabled) { background:#8882; }
   button:disabled { opacity:.4; cursor:default; }
   .card { border:1px solid var(--bd); border-radius:8px; padding:10px 12px; margin-bottom:8px; display:grid; grid-template-columns: 1fr auto; gap:6px 12px; align-items:center; }
   .name { font-weight:600; }
-  .cmd { color:var(--mu); font-family:ui-monospace,Consolas,monospace; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .badge { display:inline-block; padding:0 8px; border-radius:10px; font-size:12px; margin-left:8px; color:#fff; background:var(--mu); }
+  .cmd { color:var(--mu); font-family:ui-monospace,Consolas,monospace; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .badge { display:inline-block; padding:0 8px; border-radius:10px; font-size:14px; margin-left:8px; color:#fff; background:var(--mu); }
   .badge.running { background:var(--ok); } .badge.crashed { background:var(--ng); }
-  .stats { display:flex; gap:18px; align-items:center; color:var(--mu); font-size:12px; grid-column:1 / -1; flex-wrap:wrap; }
+  .stats { display:flex; gap:18px; align-items:center; color:var(--mu); font-size:14px; grid-column:1 / -1; flex-wrap:wrap; }
   .stats b { color:inherit; font-weight:600; font-variant-numeric: tabular-nums; }
   svg.spark { width:90px; height:22px; vertical-align:middle; }
   svg.spark polyline { fill:none; stroke:currentColor; stroke-width:1.5; }
   .actions { display:flex; gap:4px; }
   dialog { border:1px solid var(--bd); border-radius:10px; width:min(640px,92vw); }
   dialog::backdrop { background:#0006; }
-  label { display:block; margin:8px 0 2px; font-size:12px; color:var(--mu); }
+  label { display:block; margin:8px 0 2px; font-size:14px; color:var(--mu); }
   input, textarea { width:100%; box-sizing:border-box; font:inherit; padding:4px 6px; border:1px solid var(--bd); border-radius:6px; background:transparent; color:inherit; }
-  textarea { font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  textarea { font-family:ui-monospace,Consolas,monospace; font-size:14px; }
   pre#logbody a { color:LinkText; text-decoration:underline; }
   pre#logbody a:visited { color:VisitedText; }
-  pre#logbody { height:55vh; overflow:auto; background:#0002; padding:8px; border-radius:6px; font-size:12px; white-space:pre-wrap; word-break:break-all; }
+  pre#logbody { height:55vh; overflow:auto; background:#0002; padding:8px; border-radius:6px; font-size:14px; white-space:pre-wrap; word-break:break-all; }
   .row { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; }
   #err { color:var(--ng); min-height:1.4em; }
 </style>
@@ -47,6 +49,7 @@
   <label>名前</label><input name="name" required>
   <label>コマンド(そのまま実行されます。パスに空白があれば "…" で囲む)</label><input name="command" required>
   <label>作業ディレクトリ(空ならコマンドの親フォルダ。フルパスでなければ起動元)</label><input name="cwd">
+  <label>URL(任意。入力すると一覧に新しいタブで開くボタンが出ます)</label><input name="url" type="url" placeholder="http://127.0.0.1:8000/">
   <label>環境変数(1行1つ KEY=VALUE)</label><textarea name="env" rows="3"></textarea>
   <label>停止待ち秒数(これを超えたら強制終了)</label><input name="stop_timeout" type="number" min="0" max="60" step="0.5" value="30">
   <div class="row"><button type="button" id="edit-cancel">キャンセル</button><button value="ok">保存</button></div>
@@ -96,6 +99,7 @@ function render() {
         <button data-a="stop" ${run?'':'disabled'}>停止</button>
         <button data-a="restart" ${run?'':'disabled'}>再起動</button>
         <button data-a="log">ログ</button>
+        ${p.url ? `<a class="btn" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="${esc(p.url)}">🌐</a>` : ''}
         <button data-a="open-explorer" title="作業フォルダをエクスプローラで開く">📁</button>
         <button data-a="open-terminal" title="作業フォルダでターミナルを開く">&gt;_</button>
         <button data-a="edit">編集</button>
@@ -139,7 +143,7 @@ function openEdit(p) {
   editingId = p?.id ?? null;
   $('#edit-title').textContent = p ? '編集' : '追加';
   const f = $('#form');
-  f.name.value = p?.name ?? ''; f.command.value = p?.command ?? ''; f.cwd.value = p?.cwd ?? '';
+  f.name.value = p?.name ?? ''; f.command.value = p?.command ?? ''; f.cwd.value = p?.cwd ?? ''; f.url.value = p?.url ?? '';
   f.env.value = Object.entries(p?.env ?? {}).map(([k,v]) => `${k}=${v}`).join('\n');
   f.stop_timeout.value = p?.stop_timeout ?? 30;
   $('#edit').showModal();
@@ -152,7 +156,7 @@ $('#form').addEventListener('submit', async ev => {
   if (ev.submitter?.value !== 'ok') return;
   const f = ev.target, env = {};
   f.env.value.split('\n').map(l => l.trim()).filter(Boolean).forEach(l => { const i = l.indexOf('='); if (i > 0) env[l.slice(0,i).trim()] = l.slice(i+1); });
-  const body = { name: f.name.value, command: f.command.value, cwd: f.cwd.value, env, stop_timeout: +f.stop_timeout.value };
+  const body = { name: f.name.value, command: f.command.value, cwd: f.cwd.value, url: f.url.value, env, stop_timeout: +f.stop_timeout.value };
   try { await (editingId ? api('PUT', `/api/programs/${editingId}`, body) : api('POST', '/api/programs', body)); }
   catch (e) { $('#err').textContent = e.message; }
   refresh();
