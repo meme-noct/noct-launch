@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>noct-lunch</title>
+<style>
+  :root { color-scheme: light dark; --bd: #8884; --ok:#2a9d4a; --ng:#d6453d; --mu:#888; }
+  body { font: 14px/1.5 system-ui, "Yu Gothic UI", sans-serif; margin: 0; padding: 16px; max-width: 1000px; margin-inline: auto; }
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+  h1 { font-size: 18px; margin:0; }
+  button { font: inherit; padding: 3px 10px; border:1px solid var(--bd); border-radius:6px; background:transparent; color:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { background:#8882; }
+  button:disabled { opacity:.4; cursor:default; }
+  .card { border:1px solid var(--bd); border-radius:8px; padding:10px 12px; margin-bottom:8px; display:grid; grid-template-columns: 1fr auto; gap:6px 12px; align-items:center; }
+  .name { font-weight:600; }
+  .cmd { color:var(--mu); font-family:ui-monospace,Consolas,monospace; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .badge { display:inline-block; padding:0 8px; border-radius:10px; font-size:12px; margin-left:8px; color:#fff; background:var(--mu); }
+  .badge.running { background:var(--ok); } .badge.crashed { background:var(--ng); }
+  .stats { display:flex; gap:18px; align-items:center; color:var(--mu); font-size:12px; grid-column:1 / -1; flex-wrap:wrap; }
+  .stats b { color:inherit; font-weight:600; font-variant-numeric: tabular-nums; }
+  svg.spark { width:90px; height:22px; vertical-align:middle; }
+  svg.spark polyline { fill:none; stroke:currentColor; stroke-width:1.5; }
+  .actions { display:flex; gap:4px; }
+  dialog { border:1px solid var(--bd); border-radius:10px; width:min(640px,92vw); }
+  dialog::backdrop { background:#0006; }
+  label { display:block; margin:8px 0 2px; font-size:12px; color:var(--mu); }
+  input, textarea { width:100%; box-sizing:border-box; font:inherit; padding:4px 6px; border:1px solid var(--bd); border-radius:6px; background:transparent; color:inherit; }
+  textarea { font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  pre#logbody { height:55vh; overflow:auto; background:#0002; padding:8px; border-radius:6px; font-size:12px; white-space:pre-wrap; word-break:break-all; }
+  .row { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; }
+  #err { color:var(--ng); min-height:1.4em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>noct-lunch</h1>
+  <button id="add">＋ 追加</button>
+</header>
+<div id="err"></div>
+<div id="list"></div>
+
+<dialog id="edit"><form method="dialog" id="form">
+  <h3 id="edit-title" style="margin-top:0"></h3>
+  <label>名前</label><input name="name" required>
+  <label>コマンド(そのまま実行されます。パスに空白があれば "…" で囲む)</label><input name="command" required>
+  <label>作業ディレクトリ(空なら起動元)</label><input name="cwd">
+  <label>環境変数(1行1つ KEY=VALUE)</label><textarea name="env" rows="3"></textarea>
+  <label>停止待ち秒数(これを超えたら強制終了)</label><input name="stop_timeout" type="number" min="0" max="60" step="0.5" value="5">
+  <div class="row"><button type="button" id="edit-cancel">キャンセル</button><button value="ok">保存</button></div>
+</form></dialog>
+
+<dialog id="log">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <b id="log-title"></b><button id="log-close">閉じる</button>
+  </div>
+  <pre id="logbody"></pre>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+let programs = [], editingId = null, logId = null;
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: body ? {'Content-Type':'application/json'} : {}, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail ?? d; } catch {} throw new Error(typeof d === 'string' ? d : JSON.stringify(d)); }
+  return r.status === 204 ? null : r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
+}
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtMem = b => b >= 2**30 ? (b/2**30).toFixed(2)+' GB' : (b/2**20).toFixed(1)+' MB';
+const fmtUp = s => { s = Math.floor(s); const h = Math.floor(s/3600), m = Math.floor(s%3600/60); return h ? `${h}h${m}m` : m ? `${m}m${s%60}s` : `${s}s`; };
+const LABEL = { running:'実行中', stopped:'停止', exited:'終了', crashed:'異常終了' };
+
+function spark(vals, max) {
+  if (vals.length < 2) return '<svg class="spark"></svg>';
+  max = Math.max(max ?? 0, ...vals, 1e-9);
+  const pts = vals.map((v,i) => `${(i/(vals.length-1)*90).toFixed(1)},${(21 - v/max*20).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 90 22"><polyline points="${pts}"/></svg>`;
+}
+
+function render() {
+  $('#list').innerHTML = programs.map(p => {
+    const run = p.state === 'running';
+    const stats = run
+      ? `<span>CPU <b>${p.cpu.toFixed(1)}%</b> ${spark(p.cpu_hist, 5)}</span>
+         <span>MEM <b>${fmtMem(p.mem)}</b> ${spark(p.mem_hist)}</span>
+         <span>プロセス数 <b>${p.nproc}</b></span><span>PID <b>${p.pid}</b></span><span>稼働 <b>${fmtUp(p.uptime)}</b></span>`
+      : (p.exit_code !== undefined ? `<span>exit code <b>${p.exit_code}</b></span>` : '');
+    return `<div class="card" data-id="${p.id}">
+      <div><span class="name">${esc(p.name)}</span><span class="badge ${p.state}">${LABEL[p.state]}</span>
+        <div class="cmd" title="${esc(p.command)}">${esc(p.command)}</div></div>
+      <div class="actions">
+        <button data-a="start" ${run?'disabled':''}>起動</button>
+        <button data-a="stop" ${run?'':'disabled'}>停止</button>
+        <button data-a="restart" ${run?'':'disabled'}>再起動</button>
+        <button data-a="log">ログ</button><button data-a="edit">編集</button><button data-a="del">削除</button>
+      </div>
+      ${stats ? `<div class="stats">${stats}</div>` : ''}
+    </div>`;
+  }).join('') || '<p style="color:var(--mu)">プログラムが未登録です。「＋ 追加」から登録してください。</p>';
+}
+
+async function refresh() {
+  try { programs = await api('GET', '/api/programs'); $('#err').textContent = ''; render(); }
+  catch (e) { $('#err').textContent = 'サーバーに接続できません: ' + e.message; }
+  if (logId && $('#log').open) loadLog();
+}
+
+async function loadLog() {
+  const el = $('#logbody'), atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  el.textContent = await api('GET', `/api/programs/${logId}/log`) || '(ログなし)';
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+
+function openEdit(p) {
+  editingId = p?.id ?? null;
+  $('#edit-title').textContent = p ? '編集' : '追加';
+  const f = $('#form');
+  f.name.value = p?.name ?? ''; f.command.value = p?.command ?? ''; f.cwd.value = p?.cwd ?? '';
+  f.env.value = Object.entries(p?.env ?? {}).map(([k,v]) => `${k}=${v}`).join('\n');
+  f.stop_timeout.value = p?.stop_timeout ?? 5;
+  $('#edit').showModal();
+}
+
+$('#add').onclick = () => openEdit(null);
+$('#edit-cancel').onclick = () => $('#edit').close('cancel');
+$('#log-close').onclick = () => { logId = null; $('#log').close(); };
+$('#form').addEventListener('submit', async ev => {
+  if (ev.submitter?.value !== 'ok') return;
+  const f = ev.target, env = {};
+  f.env.value.split('\n').map(l => l.trim()).filter(Boolean).forEach(l => { const i = l.indexOf('='); if (i > 0) env[l.slice(0,i).trim()] = l.slice(i+1); });
+  const body = { name: f.name.value, command: f.command.value, cwd: f.cwd.value, env, stop_timeout: +f.stop_timeout.value };
+  try { await (editingId ? api('PUT', `/api/programs/${editingId}`, body) : api('POST', '/api/programs', body)); }
+  catch (e) { $('#err').textContent = e.message; }
+  refresh();
+});
+
+$('#list').addEventListener('click', async ev => {
+  const b = ev.target.closest('button[data-a]'); if (!b) return;
+  const id = b.closest('.card').dataset.id, a = b.dataset.a, p = programs.find(x => x.id === id);
+  try {
+    if (a === 'edit') return openEdit(p);
+    if (a === 'log') { logId = id; $('#log-title').textContent = p.name; $('#log').showModal(); return loadLog(); }
+    if (a === 'del') { if (!confirm(`「${p.name}」を削除しますか?(実行中なら停止します)`)) return; await api('DELETE', `/api/programs/${id}`); }
+    else { b.disabled = true; await api('POST', `/api/programs/${id}/${a}`); }
+    $('#err').textContent = '';
+  } catch (e) { $('#err').textContent = e.message; }
+  refresh();
+});
+
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>

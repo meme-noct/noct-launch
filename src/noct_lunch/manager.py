@@ -1,0 +1,250 @@
+"""Program definitions, process lifecycle and resource sampling."""
+from __future__ import annotations
+
+import collections
+import ctypes
+import json
+import os
+import signal
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import psutil
+from pydantic import BaseModel, Field
+
+from .jobobject import JobObject
+
+def default_home() -> Path:
+    return Path(os.environ.get("NOCT_LUNCH_HOME", Path.home() / ".noct-lunch"))
+
+
+HISTORY_LEN = 60          # samples kept per program
+SAMPLE_INTERVAL = 2.0     # seconds
+NCPU = psutil.cpu_count() or 1
+
+
+class ProgramIn(BaseModel):
+    name: str = Field(min_length=1)
+    command: str = Field(min_length=1)
+    cwd: str = ""
+    env: dict[str, str] = {}
+    stop_timeout: float = Field(default=5.0, ge=0, le=60)
+
+
+class Program(ProgramIn):
+    id: str
+
+
+@dataclass
+class Run:
+    proc: subprocess.Popen
+    started_at: float
+    stopping: bool = False
+    ps_cache: dict[int, psutil.Process] = field(default_factory=dict)
+    cpu: collections.deque = field(default_factory=lambda: collections.deque(maxlen=HISTORY_LEN))
+    mem: collections.deque = field(default_factory=lambda: collections.deque(maxlen=HISTORY_LEN))
+    nproc: int = 0
+
+
+class Manager:
+    def __init__(self, home: Path | None = None) -> None:
+        self.home = home or default_home()
+        self.config_file = self.home / "programs.json"
+        self.log_dir = self.home / "logs"
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._programs: dict[str, Program] = {}
+        self._runs: dict[str, Run] = {}
+        self._job = JobObject()
+        self._stop_evt = threading.Event()
+        self._load()
+
+    # ---- config -------------------------------------------------------
+    def _load(self) -> None:
+        if self.config_file.exists():
+            for d in json.loads(self.config_file.read_text(encoding="utf-8")):
+                p = Program(**d)
+                self._programs[p.id] = p
+
+    def _save(self) -> None:
+        data = [p.model_dump() for p in self._programs.values()]
+        tmp = self.config_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.config_file)
+
+    def list(self) -> list[Program]:
+        with self._lock:
+            return list(self._programs.values())
+
+    def get(self, pid: str) -> Program:
+        with self._lock:
+            if pid not in self._programs:
+                raise KeyError(pid)
+            return self._programs[pid]
+
+    def create(self, body: ProgramIn) -> Program:
+        with self._lock:
+            p = Program(id=uuid.uuid4().hex[:8], **body.model_dump())
+            self._programs[p.id] = p
+            self._save()
+            return p
+
+    def update(self, pid: str, body: ProgramIn) -> Program:
+        with self._lock:
+            self.get(pid)
+            p = Program(id=pid, **body.model_dump())
+            self._programs[pid] = p
+            self._save()
+            return p
+
+    def delete(self, pid: str) -> None:
+        self.get(pid)
+        self.stop(pid)
+        with self._lock:
+            self._programs.pop(pid, None)
+            self._runs.pop(pid, None)
+            self._save()
+
+    # ---- lifecycle ----------------------------------------------------
+    def log_path(self, pid: str) -> Path:
+        return self.log_dir / f"{pid}.log"
+
+    def start(self, pid: str) -> None:
+        with self._lock:
+            prog = self.get(pid)
+            run = self._runs.get(pid)
+            if run and run.proc.poll() is None:
+                raise RuntimeError("already running")
+
+            env = {**os.environ, "PYTHONUNBUFFERED": "1", **prog.env}
+            flags = subprocess.CREATE_NEW_PROCESS_GROUP
+            # With no console of our own (pythonw), avoid popping up windows.
+            if not ctypes.windll.kernel32.GetConsoleWindow():
+                flags |= subprocess.CREATE_NO_WINDOW
+
+            with open(self.log_path(pid), "ab") as log:
+                stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+                log.write(f"\n===== start {stamp}: {prog.command}\n".encode("utf-8"))
+                log.flush()
+                proc = subprocess.Popen(
+                    prog.command,
+                    cwd=prog.cwd or None,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    creationflags=flags,
+                )
+            self._job.assign(int(proc._handle))  # type: ignore[attr-defined]
+            self._runs[pid] = Run(proc=proc, started_at=time.time())
+
+    def stop(self, pid: str) -> None:
+        with self._lock:
+            run = self._runs.get(pid)
+            prog = self._programs.get(pid)
+        if not run:
+            return
+        timeout = prog.stop_timeout if prog else 5.0
+        run.stopping = True
+        victims = self._tree(run.proc.pid)
+        if run.proc.poll() is None:
+            try:  # works only while we share a console with the child
+                run.proc.send_signal(signal.CTRL_BREAK_EVENT)
+            except Exception:
+                pass
+            try:
+                run.proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                pass
+        # whatever is left (incl. orphaned grandchildren) goes down hard
+        for p in victims:
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+        try:
+            run.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def restart(self, pid: str) -> None:
+        self.stop(pid)
+        self.start(pid)
+
+    def stop_all(self) -> None:
+        self._stop_evt.set()
+        for pid in list(self._runs):
+            self.stop(pid)
+
+    @staticmethod
+    def _tree(root_pid: int) -> list[psutil.Process]:
+        try:
+            root = psutil.Process(root_pid)
+            return [root, *root.children(recursive=True)]
+        except psutil.Error:
+            return []
+
+    # ---- status & sampling --------------------------------------------
+    def status(self, pid: str) -> dict:
+        with self._lock:
+            run = self._runs.get(pid)
+        if not run:
+            return {"state": "stopped"}
+        code = run.proc.poll()
+        base = {
+            "cpu_hist": list(run.cpu),
+            "mem_hist": list(run.mem),
+        }
+        if code is None:
+            return {
+                "state": "running",
+                "pid": run.proc.pid,
+                "uptime": time.time() - run.started_at,
+                "nproc": run.nproc,
+                "cpu": run.cpu[-1] if run.cpu else 0.0,
+                "mem": run.mem[-1] if run.mem else 0,
+                **base,
+            }
+        state = "stopped" if run.stopping else ("exited" if code == 0 else "crashed")
+        return {"state": state, "exit_code": code}
+
+    def _sample_one(self, run: Run) -> None:
+        procs = self._tree(run.proc.pid)
+        cpu = 0.0
+        mem = 0
+        alive = set()
+        for p in procs:
+            alive.add(p.pid)
+            cached = run.ps_cache.setdefault(p.pid, p)  # keep object: cpu_percent needs state
+            try:
+                cpu += cached.cpu_percent(None)
+                mem += cached.memory_info().rss
+            except psutil.Error:
+                pass
+        for gone in set(run.ps_cache) - alive:
+            del run.ps_cache[gone]
+        run.nproc = len(procs)
+        run.cpu.append(round(cpu / NCPU, 1))  # % of whole machine, like Task Manager
+        run.mem.append(mem)
+
+    def sampler_loop(self) -> None:
+        while not self._stop_evt.wait(SAMPLE_INTERVAL):
+            with self._lock:
+                runs = [r for r in self._runs.values() if r.proc.poll() is None]
+            for r in runs:
+                self._sample_one(r)
+
+    def read_log(self, pid: str, max_bytes: int = 64 * 1024) -> str:
+        self.get(pid)
+        path = self.log_path(pid)
+        if not path.exists():
+            return ""
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - max_bytes))
+            return f.read().decode("utf-8", errors="replace")

@@ -1,0 +1,90 @@
+import psutil
+import pytest
+
+from noct_lunch.manager import Manager
+
+from conftest import EXIT0, EXIT3, SLEEPER, TREE, prog, wait_until
+
+
+def test_crud_persists(tmp_path):
+    m = Manager(tmp_path)
+    p = m.create(prog(SLEEPER, name="a", env={"K": "V"}))
+    m.update(p.id, prog(SLEEPER, name="b"))
+    assert [x.name for x in Manager(tmp_path).list()] == ["b"]
+
+    m.delete(p.id)
+    assert Manager(tmp_path).list() == []
+    with pytest.raises(KeyError):
+        m.get(p.id)
+
+
+def test_start_stop(mgr):
+    p = mgr.create(prog(SLEEPER, stop_timeout=0.5))
+    assert mgr.status(p.id)["state"] == "stopped"
+    mgr.start(p.id)
+    st = mgr.status(p.id)
+    assert st["state"] == "running"
+    with pytest.raises(RuntimeError):
+        mgr.start(p.id)
+
+    mgr.stop(p.id)
+    assert mgr.status(p.id)["state"] == "stopped"
+    assert not psutil.pid_exists(st["pid"])
+
+
+def test_stop_kills_whole_tree(mgr):
+    p = mgr.create(prog(TREE, stop_timeout=0.5))
+    mgr.start(p.id)
+    wait_until(lambda: "hello" in mgr.read_log(p.id))
+    root = psutil.Process(mgr.status(p.id)["pid"])
+    tree = [root, *root.children(recursive=True)]
+    assert len(tree) >= 2
+
+    mgr.stop(p.id)
+    wait_until(lambda: not any(x.is_running() for x in tree), timeout=5)
+
+
+def test_restart_gives_new_process(mgr):
+    p = mgr.create(prog(SLEEPER, stop_timeout=0.5))
+    mgr.start(p.id)
+    old = mgr.status(p.id)["pid"]
+    mgr.restart(p.id)
+    st = mgr.status(p.id)
+    assert st["state"] == "running" and st["pid"] != old
+    assert not psutil.pid_exists(old)
+
+
+@pytest.mark.parametrize("cmd,state,code", [(EXIT0, "exited", 0), (EXIT3, "crashed", 3)])
+def test_exit_states(mgr, cmd, state, code):
+    p = mgr.create(prog(cmd))
+    mgr.start(p.id)
+    st = wait_until(lambda: (s := mgr.status(p.id))["state"] != "running" and s)
+    assert st == {"state": state, "exit_code": code}
+
+
+def test_log_captures_output_and_env(mgr):
+    cmd = EXIT0.replace("print('bye')", "import os; print('v=' + os.environ['NL_X'])")
+    p = mgr.create(prog(cmd, env={"NL_X": "42"}))
+    mgr.start(p.id)
+    wait_until(lambda: "v=42" in mgr.read_log(p.id))
+    assert "===== start" in mgr.read_log(p.id)
+
+
+def test_sampling(mgr):
+    p = mgr.create(prog(SLEEPER, stop_timeout=0.5))
+    mgr.start(p.id)
+    run = mgr._runs[p.id]
+    mgr._sample_one(run)
+    mgr._sample_one(run)
+    st = mgr.status(p.id)
+    assert st["nproc"] >= 1
+    assert st["mem"] > 0
+    assert len(st["cpu_hist"]) == 2 and st["cpu"] >= 0
+
+
+def test_delete_stops_running(mgr):
+    p = mgr.create(prog(SLEEPER, stop_timeout=0.5))
+    mgr.start(p.id)
+    pid = mgr.status(p.id)["pid"]
+    mgr.delete(p.id)
+    assert not psutil.pid_exists(pid)
