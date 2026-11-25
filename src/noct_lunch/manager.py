@@ -230,8 +230,17 @@ class Manager:
             if run and run.proc.poll() is None:
                 raise RuntimeError("already running")
 
-            # Python の子プロセスがすぐログを出すように PYTHONUNBUFFERED を注入する
-            env = {**os.environ, "PYTHONUNBUFFERED": "1", **prog.env}
+            # Python の子プロセスがすぐログを出すように PYTHONUNBUFFERED を注入する。
+            # PYTHONIOENCODING は、パイプ接続の stdout/stderr がロケール(CP932)になり、
+            # 絵文字などで UnicodeEncodeError(logging の --- Logging error ---)に
+            # なるのを防ぐ。ログは UTF-8 優先で読むのでそのまま表示できる。
+            # prog.env で上書きできる。
+            env = {
+                **os.environ,
+                "PYTHONUNBUFFERED": "1",
+                "PYTHONIOENCODING": "utf-8",
+                **prog.env,
+            }
             # CTRL_BREAK_EVENT で穏やかに止めるため、独立したプロセスグループにする
             flags = subprocess.CREATE_NEW_PROCESS_GROUP
             # CREATE_NO_WINDOW を付けると子が別コンソールになり CTRL_BREAK_EVENT が
