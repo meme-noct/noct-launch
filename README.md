@@ -43,7 +43,7 @@ http://127.0.0.1:29831/ がブラウザで開きます。
 
 ## データの保存先
 
-リポジトリ直下の `data/` に、プログラム定義(`programs.json`)とログ(`logs/<id>.log`)を保存します。環境変数 `NOCT_LUNCH_HOME` で変更できます。
+リポジトリ直下の `data/` に、プログラム定義(`programs.json`)とログ(`logs/<id>.YYYY-MM-DD.log`。日次で分け、14日を過ぎたものは削除)を保存します。環境変数 `NOCT_LUNCH_HOME` で変更できます。
 
 ## 開発
 

@@ -22,6 +22,9 @@ from pydantic import BaseModel, Field
 from . import foreground
 from .jobobject import JobObject
 
+# ログの保存日数(これより古い日付別ログは削除する)
+LOG_RETENTION_DAYS = 14
+
 
 def default_home() -> Path:
     # 既定はリポジトリ直下の data/(src/noct_lunch/manager.py の2つ上がリポジトリ)
@@ -110,6 +113,7 @@ class Manager:
         self.config_file = self.home / "programs.json"
         self.log_dir = self.home / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.purge_logs()
         self._lock = threading.RLock()
         self._programs: dict[str, Program] = {}
         self._runs: dict[str, Run] = {}
@@ -164,8 +168,60 @@ class Manager:
             self._save()
 
     # ---- lifecycle ----------------------------------------------------
-    def log_path(self, pid: str) -> Path:
-        return self.log_dir / f"{pid}.log"
+    def log_path(self, pid: str, day: str | None = None) -> Path:
+        # ログは日付ごとのファイル(logs/<id>.YYYY-MM-DD.log)に分ける
+        return self.log_dir / f"{pid}.{day or time.strftime('%Y-%m-%d')}.log"
+
+    def _log_files(self, pid: str) -> list[Path]:
+        """古い順のログファイル一覧。日付なしの旧形式(<id>.log)は最も古い扱い。"""
+        files = sorted(self.log_dir.glob(f"{pid}.????-??-??.log"))
+        legacy = self.log_dir / f"{pid}.log"
+        return ([legacy] if legacy.exists() else []) + files
+
+    def purge_logs(self) -> None:
+        """保存期間(LOG_RETENTION_DAYS)を過ぎたログを削除する。
+
+        最終更新時刻で判定する。日付別ファイルはその日の最後の書き込みが基準になり、
+        削除済みプログラムのログも同じ基準で消える。
+        """
+        limit = time.time() - LOG_RETENTION_DAYS * 86400
+        for path in self.log_dir.glob("*.log"):
+            try:
+                if path.stat().st_mtime < limit:
+                    path.unlink()
+            except OSError:  # 他で開かれている等。次回の掃除で再試行する
+                pass
+
+    def _pump_log(self, pid: str, command: str, proc: subprocess.Popen) -> None:
+        """子の出力をパイプから読み、日付別のログファイルへ書く(0時でファイルが替わる)。
+
+        子の stdout にファイルを直接渡すと、実行中は 0 時を跨いでも切り替えられない。
+        そのため一度パイプで受けてから自前で書く。パイプは、孫が掴んでいる間は
+        閉じないので、スレッドはデーモンにして子の終了とは独立に走らせる。
+        """
+        day = ""
+        log = None
+        try:
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+            first = f"\n===== start {stamp}: {command}\n".encode()
+            chunk = first
+            while chunk:
+                today = time.strftime("%Y-%m-%d")
+                if today != day:
+                    if log:
+                        log.close()
+                    log = open(self.log_path(pid, today), "ab")  # noqa: SIM115
+                    if day:
+                        self.purge_logs()
+                    day = today
+                log.write(chunk)
+                log.flush()
+                chunk = proc.stdout.read1(65536)  # type: ignore[union-attr]
+        except (OSError, ValueError):
+            pass
+        finally:
+            if log:
+                log.close()
 
     def start(self, pid: str) -> None:
         with self._lock:
@@ -184,21 +240,20 @@ class Manager:
             if not ctypes.windll.kernel32.GetConsoleWindow():
                 flags |= subprocess.CREATE_NO_WINDOW
 
-            with open(self.log_path(pid), "ab") as log:
-                stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-                log.write(f"\n===== start {stamp}: {prog.command}\n".encode())
-                log.flush()
-                # command は1つの文字列のまま渡す(Windows のコマンドライン解釈に
-                # 従い、シェルは使わない)
-                proc = subprocess.Popen(
-                    prog.command,
-                    cwd=prog.cwd or default_cwd(prog.command),
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    creationflags=flags,
-                )
+            # command は1つの文字列のまま渡す(Windows のコマンドライン解釈に
+            # 従い、シェルは使わない)
+            proc = subprocess.Popen(
+                prog.command,
+                cwd=prog.cwd or default_cwd(prog.command),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                creationflags=flags,
+            )
+            threading.Thread(
+                target=self._pump_log, args=(pid, prog.command, proc), daemon=True
+            ).start()
             self._job.assign(int(proc._handle))  # type: ignore[attr-defined]
             self._runs[pid] = Run(proc=proc, started_at=time.time())
 
@@ -340,16 +395,23 @@ class Manager:
 
     def read_log(self, pid: str, max_bytes: int = 64 * 1024) -> str:
         self.get(pid)
-        path = self.log_path(pid)
-        if not path.exists():
-            return ""
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            size = f.tell()
-            start = max(0, size - max_bytes)
-            f.seek(start)
-            data = f.read()
-        if start > 0:
+        # 新しい日のファイルから遡って、max_bytes に達するまで連結する
+        data = b""
+        cut = False
+        for path in reversed(self._log_files(pid)):
+            remaining = max_bytes - len(data)
+            try:
+                with open(path, "rb") as f:
+                    size = os.fstat(f.fileno()).st_size
+                    if size >= remaining:
+                        f.seek(size - remaining)
+                        cut = True
+                    data = f.read() + data
+            except OSError:  # 読み出し中に purge で消えた等
+                continue
+            if cut:
+                break
+        if cut:
             # 先頭は途中で切れた行(マルチバイト文字の途中かもしれない)なので捨てる
             data = data.partition(b"\n")[2]
         text = "".join(_decode_line(ln) for ln in data.splitlines(keepends=True))

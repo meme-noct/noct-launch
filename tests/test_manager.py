@@ -1,4 +1,6 @@
+import os
 import sys
+import time
 from pathlib import Path
 
 import psutil
@@ -134,6 +136,22 @@ def test_log_decodes_mixed_utf8_and_oem(mgr):
         mgr.read_log(p.id)
         == "日本語utf8\n" + "指定されたパス".encode(oem, "replace").decode(oem) + "\n"
     )
+
+
+def test_log_spans_days_and_purges_old(mgr):
+    p = mgr.create(prog(EXIT0))
+    old = mgr.log_path(p.id, "2000-01-01")
+    prev = mgr.log_path(p.id, "2026-01-01")
+    old.write_bytes(b"old\n")
+    prev.write_bytes(b"prev\n")
+    mgr.log_path(p.id).write_bytes(b"today\n")
+    # 15日前のファイルだけ期限切れにする
+    t = time.time() - 15 * 86400
+    os.utime(old, (t, t))
+    mgr.purge_logs()
+    assert not old.exists()
+    assert prev.exists()
+    assert mgr.read_log(p.id) == "prev\ntoday\n"
 
 
 def test_log_strips_ansi_escapes(mgr):
