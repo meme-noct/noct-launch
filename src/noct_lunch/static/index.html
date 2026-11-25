@@ -27,6 +27,8 @@
   label { display:block; margin:8px 0 2px; font-size:12px; color:var(--mu); }
   input, textarea { width:100%; box-sizing:border-box; font:inherit; padding:4px 6px; border:1px solid var(--bd); border-radius:6px; background:transparent; color:inherit; }
   textarea { font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  pre#logbody a { color:LinkText; text-decoration:underline; }
+  pre#logbody a:visited { color:VisitedText; }
   pre#logbody { height:55vh; overflow:auto; background:#0002; padding:8px; border-radius:6px; font-size:12px; white-space:pre-wrap; word-break:break-all; }
   .row { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; }
   #err { color:var(--ng); min-height:1.4em; }
@@ -106,9 +108,26 @@ async function refresh() {
   if (logId && $('#log').open) loadLog();
 }
 
+// http(s) の URL をリンクにする。scheme を限定しているので javascript: などは通らない。
+// 末尾の句読点・閉じ括弧は URL に含めない。
+function linkify(text) {
+  let out = '', last = 0;
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"'`]+/g)) {
+    const url = m[0].replace(/[.,;:!?)\]}、。]+$/, '');
+    out += esc(text.slice(last, m.index)) + `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`;
+    last = m.index + url.length;
+  }
+  return out + esc(text.slice(last));
+}
+
+let logText = null;
 async function loadLog() {
-  const el = $('#logbody'), atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-  el.textContent = await api('GET', `/api/programs/${logId}/log`) || '(ログなし)';
+  const el = $('#logbody'), text = await api('GET', `/api/programs/${logId}/log`) || '(ログなし)';
+  // 変化がないときは DOM を触らない(テキスト選択・リンクのクリックが2秒ごとに壊れるため)
+  if (text === logText) return;
+  logText = text;
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  el.innerHTML = linkify(text);
   if (atBottom) el.scrollTop = el.scrollHeight;
 }
 
@@ -140,7 +159,7 @@ $('#list').addEventListener('click', async ev => {
   const id = b.closest('.card').dataset.id, a = b.dataset.a, p = programs.find(x => x.id === id);
   try {
     if (a === 'edit') return openEdit(p);
-    if (a === 'log') { logId = id; $('#log-title').textContent = p.name; $('#log').showModal(); return loadLog(); }
+    if (a === 'log') { logId = id; logText = null; $('#log-title').textContent = p.name; $('#log').showModal(); return loadLog(); }
     if (a === 'del') { if (!confirm(`「${p.name}」を削除しますか?(実行中なら停止します)`)) return; await api('DELETE', `/api/programs/${id}`); }
     else { b.disabled = true; await api('POST', `/api/programs/${id}/${a}`); }
     $('#err').textContent = '';

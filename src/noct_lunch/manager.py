@@ -6,6 +6,7 @@ import collections
 import ctypes
 import json
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -27,6 +28,24 @@ def default_home() -> Path:
 HISTORY_LEN = 60  # samples kept per program
 SAMPLE_INTERVAL = 2.0  # seconds
 NCPU = psutil.cpu_count() or 1
+
+
+# ターミナル用のエスケープシーケンス(色指定などの CSI と、タイトル設定などの OSC)。
+# ブラウザの <pre> では解釈されず ESC がゴミとして見えるので、表示時に取り除く。
+_ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\].*?(?:\x07|\x1b\\)")
+
+
+def _decode_line(line: bytes) -> str:
+    """ログ1行をデコードする。
+
+    ログには UTF-8(自前のマーカーや Python の出力)と、cmd.exe などが出す
+    OEM コードページ(日本語環境なら CP932)の行が混在する。UTF-8 として
+    厳密に読めればそれを採用し、だめなら OEM コードページで読む。
+    """
+    try:
+        return line.decode("utf-8")
+    except UnicodeDecodeError:
+        return line.decode(f"cp{ctypes.windll.kernel32.GetOEMCP()}", errors="replace")
 
 
 def default_cwd(command: str) -> str | None:
@@ -286,5 +305,11 @@ class Manager:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
             size = f.tell()
-            f.seek(max(0, size - max_bytes))
-            return f.read().decode("utf-8", errors="replace")
+            start = max(0, size - max_bytes)
+            f.seek(start)
+            data = f.read()
+        if start > 0:
+            # 先頭は途中で切れた行(マルチバイト文字の途中かもしれない)なので捨てる
+            data = data.partition(b"\n")[2]
+        text = "".join(_decode_line(ln) for ln in data.splitlines(keepends=True))
+        return _ANSI_RE.sub("", text)

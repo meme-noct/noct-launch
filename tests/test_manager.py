@@ -120,3 +120,25 @@ def test_default_cwd_helper(tmp_path):
     assert default_cwd(f'"{sys.executable}" -x') == str(Path(sys.executable).parent)
     assert default_cwd("python x.py") is None
     assert default_cwd(str(tmp_path / "nope" / "a.exe")) is None
+
+
+def test_log_decodes_mixed_utf8_and_oem(mgr):
+    p = mgr.create(prog(EXIT0))
+    path = mgr.log_path(p.id)
+    oem = "cp" + str(__import__("ctypes").windll.kernel32.GetOEMCP())
+    # 自前の UTF-8 の行と、cmd.exe のような OEM コードページの行が混在するログ
+    path.write_bytes(
+        "日本語utf8\n".encode() + "指定されたパス".encode(oem, "replace") + b"\n"
+    )
+    assert (
+        mgr.read_log(p.id)
+        == "日本語utf8\n" + "指定されたパス".encode(oem, "replace").decode(oem) + "\n"
+    )
+
+
+def test_log_strips_ansi_escapes(mgr):
+    p = mgr.create(prog(EXIT0))
+    mgr.log_path(p.id).write_bytes(
+        b"\x1b[32m[INFO]\x1b[0m setup plugin\n\x1b]0;title\x07plain\n"
+    )
+    assert mgr.read_log(p.id) == "[INFO] setup plugin\nplain\n"
