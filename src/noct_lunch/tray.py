@@ -11,6 +11,7 @@ import uvicorn
 from PIL import Image, ImageDraw
 
 from .manager import default_home
+from .opener import open_when_ready
 
 SW_HIDE = 0
 MUTEX_NAME = "Local\\noct-lunch-tray"
@@ -88,6 +89,7 @@ def main() -> None:
     server.install_signal_handlers = lambda: None
     thread = threading.Thread(target=server.run, name="uvicorn")
     thread.start()
+    open_when_ready(server, url)
 
     def open_ui(icon: pystray.Icon | None = None, item=None) -> None:
         webbrowser.open(url)

@@ -1,8 +1,11 @@
+import sys
+from pathlib import Path
+
 import psutil
 import pytest
-from conftest import EXIT0, EXIT3, SLEEPER, TREE, prog, wait_until
+from conftest import EXIT0, EXIT3, PY, SLEEPER, TREE, prog, wait_until
 
-from noct_lunch.manager import Manager
+from noct_lunch.manager import Manager, default_cwd
 
 
 def test_crud_persists(tmp_path):
@@ -91,3 +94,29 @@ def test_delete_stops_running(mgr):
     pid = mgr.status(p.id)["pid"]
     mgr.delete(p.id)
     assert not psutil.pid_exists(pid)
+
+
+def _cwd_of_started(mgr, command, **kw):
+    cmd = f"{PY} -c \"import os; print('cwd=' + os.getcwd())\""
+    p = mgr.create(prog(command or cmd, **kw))
+    mgr.start(p.id)
+    wait_until(lambda: mgr.status(p.id)["state"] != "running")
+    return mgr.read_log(p.id)
+
+
+def test_cwd_defaults_to_command_parent(mgr):
+    log = _cwd_of_started(mgr, None)
+    assert f"cwd={Path(sys.executable).parent}" in log
+
+
+def test_explicit_cwd_wins(mgr, tmp_path):
+    d = tmp_path / "w"
+    d.mkdir()
+    log = _cwd_of_started(mgr, None, cwd=str(d))
+    assert f"cwd={d}" in log
+
+
+def test_default_cwd_helper(tmp_path):
+    assert default_cwd(f'"{sys.executable}" -x') == str(Path(sys.executable).parent)
+    assert default_cwd("python x.py") is None
+    assert default_cwd(str(tmp_path / "nope" / "a.exe")) is None

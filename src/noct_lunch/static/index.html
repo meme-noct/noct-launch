@@ -44,7 +44,7 @@
   <h3 id="edit-title" style="margin-top:0"></h3>
   <label>名前</label><input name="name" required>
   <label>コマンド(そのまま実行されます。パスに空白があれば "…" で囲む)</label><input name="command" required>
-  <label>作業ディレクトリ(空なら起動元)</label><input name="cwd">
+  <label>作業ディレクトリ(空ならコマンドの親フォルダ。フルパスでなければ起動元)</label><input name="cwd">
   <label>環境変数(1行1つ KEY=VALUE)</label><textarea name="env" rows="3"></textarea>
   <label>停止待ち秒数(これを超えたら強制終了)</label><input name="stop_timeout" type="number" min="0" max="60" step="0.5" value="30">
   <div class="row"><button type="button" id="edit-cancel">キャンセル</button><button value="ok">保存</button></div>
@@ -118,7 +118,7 @@ function openEdit(p) {
   const f = $('#form');
   f.name.value = p?.name ?? ''; f.command.value = p?.command ?? ''; f.cwd.value = p?.cwd ?? '';
   f.env.value = Object.entries(p?.env ?? {}).map(([k,v]) => `${k}=${v}`).join('\n');
-  f.stop_timeout.value = p?.stop_timeout ?? 5;
+  f.stop_timeout.value = p?.stop_timeout ?? 30;
   $('#edit').showModal();
 }
 

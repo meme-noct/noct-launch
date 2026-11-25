@@ -29,12 +29,31 @@ SAMPLE_INTERVAL = 2.0  # seconds
 NCPU = psutil.cpu_count() or 1
 
 
+def default_cwd(command: str) -> str | None:
+    """cwd 未設定時の既定値。コマンドの実行ファイルがフルパスなら、その親フォルダ。"""
+    # Windows のコマンドライン解釈(引用符など)に合わせて先頭の引数を取り出す
+    argc = ctypes.c_int()
+    shell32 = ctypes.windll.shell32
+    shell32.CommandLineToArgvW.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    argv = shell32.CommandLineToArgvW(command, ctypes.byref(argc))
+    if not argv:
+        return None
+    try:
+        exe = argv[0] if argc.value else ""
+    finally:
+        ctypes.windll.kernel32.LocalFree(argv)
+    path = Path(exe)
+    if path.drive and path.is_absolute() and path.parent.is_dir():
+        return str(path.parent)
+    return None
+
+
 class ProgramIn(BaseModel):
     name: str = Field(min_length=1)
     command: str = Field(min_length=1)
     cwd: str = ""
     env: dict[str, str] = {}
-    stop_timeout: float = Field(default=5.0, ge=0, le=60)
+    stop_timeout: float = Field(default=30.0, ge=0, le=60)
 
 
 class Program(ProgramIn):
@@ -145,7 +164,7 @@ class Manager:
                 # 従い、シェルは使わない)
                 proc = subprocess.Popen(
                     prog.command,
-                    cwd=prog.cwd or None,
+                    cwd=prog.cwd or default_cwd(prog.command),
                     env=env,
                     stdin=subprocess.DEVNULL,
                     stdout=log,
@@ -161,7 +180,7 @@ class Manager:
             prog = self._programs.get(pid)
         if not run:
             return
-        timeout = prog.stop_timeout if prog else 5.0
+        timeout = prog.stop_timeout if prog else 30.0
         run.stopping = True
         # シグナルを送る「前」にツリー全体を記録しておく。送った後だと親が先に終了し、
         # 孤児になった孫プロセスを children() で辿れず取りこぼす。
@@ -184,7 +203,7 @@ class Manager:
             except psutil.Error:
                 pass
         try:
-            run.proc.wait(timeout=5)
+            run.proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             pass
 

@@ -1,8 +1,8 @@
 import argparse
-import threading
-import webbrowser
 
 import uvicorn
+
+from noct_lunch.opener import open_when_ready
 
 
 def main() -> None:
@@ -11,14 +11,14 @@ def main() -> None:
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
 
-    if not args.no_browser:
-        threading.Timer(
-            1.0, webbrowser.open, [f"http://127.0.0.1:{args.port}/"]
-        ).start()
     # bind loopback only: this tool can run arbitrary commands
-    uvicorn.run(
+    config = uvicorn.Config(
         "noct_lunch.app:app", host="127.0.0.1", port=args.port, log_level="warning"
     )
+    server = uvicorn.Server(config)
+    if not args.no_browser:
+        open_when_ready(server, f"http://127.0.0.1:{args.port}/")
+    server.run()
 
 
 if __name__ == "__main__":
