@@ -1,4 +1,5 @@
 """Windows Job Object wrapper: children die when the launcher dies."""
+
 from __future__ import annotations
 
 import ctypes
@@ -9,9 +10,17 @@ _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 
 
 class _IO_COUNTERS(ctypes.Structure):
-    _fields_ = [(n, ctypes.c_ulonglong) for n in (
-        "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
-        "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+    _fields_ = [
+        (n, ctypes.c_ulonglong)
+        for n in (
+            "ReadOperationCount",
+            "WriteOperationCount",
+            "OtherOperationCount",
+            "ReadTransferCount",
+            "WriteTransferCount",
+            "OtherTransferCount",
+        )
+    ]
 
 
 class _BASIC(ctypes.Structure):
@@ -45,7 +54,11 @@ class JobObject:
         k.CreateJobObjectW.restype = wintypes.HANDLE
         k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
         k.SetInformationJobObject.argtypes = [
-            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
         k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
         self._k = k
         self._h = k.CreateJobObjectW(None, None)
@@ -54,8 +67,11 @@ class JobObject:
         info = _EXTENDED()
         info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         if not k.SetInformationJobObject(
-                self._h, _JobObjectExtendedLimitInformation,
-                ctypes.byref(info), ctypes.sizeof(info)):
+            self._h,
+            _JobObjectExtendedLimitInformation,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        ):
             raise ctypes.WinError(ctypes.get_last_error())
 
     def assign(self, popen_handle: int) -> bool:

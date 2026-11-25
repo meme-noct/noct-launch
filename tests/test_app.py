@@ -1,9 +1,8 @@
 import pytest
+from conftest import SLEEPER
 from fastapi.testclient import TestClient
 
 from noct_lunch.app import app
-
-from conftest import SLEEPER
 
 
 @pytest.fixture
@@ -19,20 +18,35 @@ def test_index(client):
 
 
 def test_rejects_foreign_host_and_origin(client):
-    assert client.get("/api/programs", headers={"Host": "evil.example"}).status_code == 403
-    r = client.post("/api/programs", headers={"Origin": "http://evil.example"},
-                    json={"name": "x", "command": "x"})
+    assert (
+        client.get("/api/programs", headers={"Host": "evil.example"}).status_code == 403
+    )
+    r = client.post(
+        "/api/programs",
+        headers={"Origin": "http://evil.example"},
+        json={"name": "x", "command": "x"},
+    )
     assert r.status_code == 403
-    assert client.get("/api/programs", headers={"Origin": "http://localhost:8765"}).status_code == 200
+    assert (
+        client.get(
+            "/api/programs", headers={"Origin": "http://localhost:8765"}
+        ).status_code
+        == 200
+    )
 
 
 def test_validation(client):
-    assert client.post("/api/programs", json={"name": "", "command": "x"}).status_code == 422
+    assert (
+        client.post("/api/programs", json={"name": "", "command": "x"}).status_code
+        == 422
+    )
     assert client.post("/api/programs/nope/start").status_code == 404
 
 
 def test_lifecycle_via_api(client):
-    p = client.post("/api/programs", json={"name": "s", "command": SLEEPER, "stop_timeout": 0.5}).json()
+    p = client.post(
+        "/api/programs", json={"name": "s", "command": SLEEPER, "stop_timeout": 0.5}
+    ).json()
     assert p["state"] == "stopped"
 
     assert client.post(f"/api/programs/{p['id']}/start").json()["state"] == "running"
@@ -48,5 +62,7 @@ def test_lifecycle_via_api(client):
 
 
 def test_bad_command_reports_400(client):
-    p = client.post("/api/programs", json={"name": "b", "command": "no-such-exe-xyz"}).json()
+    p = client.post(
+        "/api/programs", json={"name": "b", "command": "no-such-exe-xyz"}
+    ).json()
     assert client.post(f"/api/programs/{p['id']}/start").status_code == 400

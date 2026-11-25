@@ -12,6 +12,7 @@
 
 - 起動: `uv run noct-lunch`(http://127.0.0.1:8765/ が開く。`--port N` でポート変更、`--no-browser` でブラウザを開かない)
 - テスト: `uv run pytest -q`。実際にプロセスを起動するので Windows 上でしか動かない。
+- Lint / 整形: `uv run ruff check .` と `uv run ruff format .`(dev 依存。`--fix` で自動修正)
 - データ: `~/.noct-lunch`(`programs.json` と `logs/<id>.log`)。環境変数 `NOCT_LUNCH_HOME` で変更できる。
 
 ## 構成

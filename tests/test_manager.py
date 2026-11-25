@@ -1,9 +1,8 @@
 import psutil
 import pytest
+from conftest import EXIT0, EXIT3, SLEEPER, TREE, prog, wait_until
 
 from noct_lunch.manager import Manager
-
-from conftest import EXIT0, EXIT3, SLEEPER, TREE, prog, wait_until
 
 
 def test_crud_persists(tmp_path):
@@ -54,7 +53,9 @@ def test_restart_gives_new_process(mgr):
     assert not psutil.pid_exists(old)
 
 
-@pytest.mark.parametrize("cmd,state,code", [(EXIT0, "exited", 0), (EXIT3, "crashed", 3)])
+@pytest.mark.parametrize(
+    "cmd,state,code", [(EXIT0, "exited", 0), (EXIT3, "crashed", 3)]
+)
 def test_exit_states(mgr, cmd, state, code):
     p = mgr.create(prog(cmd))
     mgr.start(p.id)

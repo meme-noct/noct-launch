@@ -1,4 +1,5 @@
 """Program definitions, process lifecycle and resource sampling."""
+
 from __future__ import annotations
 
 import collections
@@ -18,12 +19,13 @@ from pydantic import BaseModel, Field
 
 from .jobobject import JobObject
 
+
 def default_home() -> Path:
     return Path(os.environ.get("NOCT_LUNCH_HOME", Path.home() / ".noct-lunch"))
 
 
-HISTORY_LEN = 60          # samples kept per program
-SAMPLE_INTERVAL = 2.0     # seconds
+HISTORY_LEN = 60  # samples kept per program
+SAMPLE_INTERVAL = 2.0  # seconds
 NCPU = psutil.cpu_count() or 1
 
 
@@ -45,8 +47,12 @@ class Run:
     started_at: float
     stopping: bool = False
     ps_cache: dict[int, psutil.Process] = field(default_factory=dict)
-    cpu: collections.deque = field(default_factory=lambda: collections.deque(maxlen=HISTORY_LEN))
-    mem: collections.deque = field(default_factory=lambda: collections.deque(maxlen=HISTORY_LEN))
+    cpu: collections.deque = field(
+        default_factory=lambda: collections.deque(maxlen=HISTORY_LEN)
+    )
+    mem: collections.deque = field(
+        default_factory=lambda: collections.deque(maxlen=HISTORY_LEN)
+    )
     nproc: int = 0
 
 
@@ -128,7 +134,7 @@ class Manager:
 
             with open(self.log_path(pid), "ab") as log:
                 stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-                log.write(f"\n===== start {stamp}: {prog.command}\n".encode("utf-8"))
+                log.write(f"\n===== start {stamp}: {prog.command}\n".encode())
                 log.flush()
                 proc = subprocess.Popen(
                     prog.command,
@@ -154,7 +160,7 @@ class Manager:
         if run.proc.poll() is None:
             try:  # works only while we share a console with the child
                 run.proc.send_signal(signal.CTRL_BREAK_EVENT)
-            except Exception:
+            except Exception:  # noqa: S110, BLE001 送れなくても後段の wait/kill で止まる
                 pass
             try:
                 run.proc.wait(timeout=timeout)
@@ -219,7 +225,9 @@ class Manager:
         alive = set()
         for p in procs:
             alive.add(p.pid)
-            cached = run.ps_cache.setdefault(p.pid, p)  # keep object: cpu_percent needs state
+            cached = run.ps_cache.setdefault(
+                p.pid, p
+            )  # keep object: cpu_percent needs state
             try:
                 cpu += cached.cpu_percent(None)
                 mem += cached.memory_info().rss

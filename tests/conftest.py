@@ -9,10 +9,12 @@ PY = f'"{sys.executable}"'
 
 # Commands used as managed programs. Kept on one line (no newlines in cmdline).
 SLEEPER = f'{PY} -c "import time; [time.sleep(1) for _ in iter(int, 1)]"'
-TREE = (f'{PY} -c "import subprocess,sys,time; '
-        f"subprocess.Popen([sys.executable,'-c','import time; time.sleep(600)']); "
-        f"print('hello', flush=True); time.sleep(600)\"")
-EXIT0 = f'{PY} -c "print(\'bye\')"'
+TREE = (
+    f'{PY} -c "import subprocess,sys,time; '
+    f"subprocess.Popen([sys.executable,'-c','import time; time.sleep(600)']); "
+    f"print('hello', flush=True); time.sleep(600)\""
+)
+EXIT0 = f"{PY} -c \"print('bye')\""
 EXIT3 = f'{PY} -c "import sys; sys.exit(3)"'
 
 
