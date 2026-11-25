@@ -15,6 +15,10 @@
   button:hover:not(:disabled) { background:#8882; }
   button:disabled { opacity:.4; cursor:default; }
   .card { border:1px solid var(--bd); border-radius:8px; padding:10px 12px; margin-bottom:8px; display:grid; grid-template-columns: 1fr auto; gap:6px 12px; align-items:center; }
+  .handle { cursor:grab; color:var(--mu); user-select:none; margin-right:8px; padding:0 2px; }
+  .card.dragging { opacity:.4; }
+  .card.drop-before { box-shadow:0 -3px 0 0 var(--ok); }
+  .card.drop-after { box-shadow:0 3px 0 0 var(--ok); }
   .name { font-weight:600; }
   .cmd { color:var(--mu); font-family:ui-monospace,Consolas,monospace; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .badge { display:inline-block; padding:0 8px; border-radius:10px; font-size:14px; margin-left:8px; color:#fff; background:var(--mu); }
@@ -47,10 +51,10 @@
 <dialog id="edit"><form method="dialog" id="form">
   <h3 id="edit-title" style="margin-top:0"></h3>
   <label>名前</label><input name="name" required>
-  <label>コマンド(そのまま実行されます。パスに空白があれば "…" で囲む)</label><input name="command" required>
-  <label>作業ディレクトリ(空ならコマンドの親フォルダ。フルパスでなければ起動元)</label><input name="cwd">
+  <label>コマンド(そのまま実行されます。実行ファイルのパスに空白があれば "C:\Program Files\App\app.exe" --flag のように、パス部分を " で囲む)</label><input name="command" required>
   <label>URL(任意。入力すると一覧に新しいタブで開くボタンが出ます)</label><input name="url" type="url" placeholder="http://127.0.0.1:8000/">
   <label>環境変数(1行1つ KEY=VALUE)</label><textarea name="env" rows="3"></textarea>
+  <label>作業ディレクトリ(空ならコマンドの親フォルダ。フルパスでなければ起動元)</label><input name="cwd">
   <label>停止待ち秒数(これを超えたら強制終了)</label><input name="stop_timeout" type="number" min="0" max="60" step="0.5" value="30">
   <div class="row"><button type="button" id="edit-cancel">キャンセル</button><button value="ok">保存</button></div>
 </form></dialog>
@@ -92,7 +96,7 @@ function render() {
          <span>プロセス数 <b>${p.nproc}</b></span><span>PID <b>${p.pid}</b></span><span>稼働 <b>${fmtUp(p.uptime)}</b></span>`
       : (p.exit_code !== undefined ? `<span>exit code <b>${p.exit_code}</b></span>` : '');
     return `<div class="card" data-id="${p.id}">
-      <div><span class="name">${esc(p.name)}</span><span class="badge ${p.state}">${LABEL[p.state]}</span>
+      <div><span class="handle" draggable="true" title="ドラッグで並べ替え">⠿</span><span class="name">${esc(p.name)}</span><span class="badge ${p.state}">${LABEL[p.state]}</span>
         <div class="cmd" title="${esc(p.command)}">${esc(p.command)}</div></div>
       <div class="actions">
         <button data-a="start" ${run?'disabled':''}>起動</button>
@@ -111,7 +115,10 @@ function render() {
 }
 
 async function refresh() {
-  try { programs = await api('GET', '/api/programs'); $('#err').textContent = ''; render(); }
+  try {
+    programs = await api('GET', '/api/programs'); $('#err').textContent = '';
+    if (!dragId) render();  // ドラッグ中に DOM を作り直すとドラッグが中断されるので止める
+  }
   catch (e) { $('#err').textContent = 'サーバーに接続できません: ' + e.message; }
   if (logId && $('#log').open) loadLog();
 }
@@ -175,6 +182,42 @@ $('#list').addEventListener('click', async ev => {
   } catch (e) { $('#err').textContent = e.message; }
   refresh();
 });
+
+// ---- ドラッグで並べ替え(つまみ「⠿」を掴んでカードの上半分/下半分に落とす) ----
+let dragId = null, drop = null;
+const clearMarks = () => document.querySelectorAll('.card').forEach(c => c.classList.remove('dragging', 'drop-before', 'drop-after'));
+
+$('#list').addEventListener('dragstart', ev => {
+  const card = ev.target.closest?.('.handle')?.closest('.card');
+  if (!card) return;
+  dragId = card.dataset.id; drop = null;
+  ev.dataTransfer.effectAllowed = 'move';
+  ev.dataTransfer.setData('text/plain', dragId);
+  ev.dataTransfer.setDragImage(card, 16, 16);
+  setTimeout(() => card.classList.add('dragging'));  // 同期で変えるとブラウザによってドラッグが即中断される
+});
+$('#list').addEventListener('dragover', ev => {
+  const card = ev.target.closest('.card');
+  if (!dragId || !card) return;
+  ev.preventDefault();
+  const r = card.getBoundingClientRect();
+  drop = { id: card.dataset.id, after: ev.clientY > r.top + r.height / 2 };
+  clearMarks(); document.querySelector(`.card[data-id="${dragId}"]`)?.classList.add('dragging');
+  if (drop.id !== dragId) card.classList.add(drop.after ? 'drop-after' : 'drop-before');
+});
+$('#list').addEventListener('drop', async ev => {
+  ev.preventDefault();
+  const d = drop, from = dragId;
+  dragId = null; drop = null; clearMarks();
+  if (!d || d.id === from) return;
+  const ids = programs.map(p => p.id).filter(i => i !== from);
+  ids.splice(ids.indexOf(d.id) + (d.after ? 1 : 0), 0, from);
+  programs.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); render();  // 先に見た目を更新
+  try { await api('PUT', '/api/programs/order', { ids }); $('#err').textContent = ''; }
+  catch (e) { $('#err').textContent = e.message; }
+  refresh();
+});
+$('#list').addEventListener('dragend', () => { dragId = null; drop = null; clearMarks(); });
 
 refresh(); setInterval(refresh, 2000);
 </script>

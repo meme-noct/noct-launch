@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from pydantic import BaseModel
 
 from .manager import Manager, ProgramIn
 
@@ -75,6 +76,17 @@ def list_programs():
 @app.post("/api/programs", status_code=201)
 def create_program(body: ProgramIn):
     return _view(manager.create(body).id)
+
+
+class OrderIn(BaseModel):
+    ids: list[str]
+
+
+# /api/programs/{pid} より前に定義すること(順序が逆だと "order" が pid として扱われる)
+@app.put("/api/programs/order")
+def reorder_programs(body: OrderIn):
+    manager.reorder(body.ids)
+    return [_view(p.id) for p in manager.list()]
 
 
 @app.put("/api/programs/{pid}")

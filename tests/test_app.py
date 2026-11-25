@@ -61,6 +61,26 @@ def test_lifecycle_via_api(client):
     assert client.get("/api/programs").json() == []
 
 
+def test_reorder_via_api(client):
+    ids = [
+        client.post("/api/programs", json={"name": n, "command": "x"}).json()["id"]
+        for n in "abc"
+    ]
+    r = client.put("/api/programs/order", json={"ids": [ids[2], ids[0], ids[1]]})
+    assert r.status_code == 200
+    assert [p["name"] for p in r.json()] == ["c", "a", "b"]
+    got = client.get("/api/programs").json()
+    assert [(p["name"], p["order"]) for p in got] == [("c", 0), ("a", 1), ("b", 2)]
+
+    # 編集しても位置は変わらない
+    client.put(f"/api/programs/{ids[0]}", json={"name": "a2", "command": "x"})
+    assert [p["name"] for p in client.get("/api/programs").json()] == ["c", "a2", "b"]
+
+    # 不正な本文は 422、未知 id は無視
+    assert client.put("/api/programs/order", json={"ids": "x"}).status_code == 422
+    assert client.put("/api/programs/order", json={"ids": ["zzz"]}).status_code == 200
+
+
 def test_bad_command_reports_400(client):
     p = client.post(
         "/api/programs", json={"name": "b", "command": "no-such-exe-xyz"}

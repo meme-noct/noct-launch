@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import ctypes
 import json
+import math
 import os
 import re
 import shutil
@@ -99,6 +100,15 @@ class ProgramIn(BaseModel):
 
 class Program(ProgramIn):
     id: str
+    # 表示順(0 始まりの連番)。ProgramIn には含めない(編集で順序が変わらないように)
+    order: int = 0
+
+
+def _coerce_order(v: object) -> float:
+    """programs.json の order を並べ替え用の数値にする。使えない値は末尾扱い(inf)。"""
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        return math.inf
+    return v if math.isfinite(v) else math.inf
 
 
 @dataclass
@@ -133,12 +143,26 @@ class Manager:
 
     # ---- config -------------------------------------------------------
     def _load(self) -> None:
-        if self.config_file.exists():
-            for d in json.loads(self.config_file.read_text(encoding="utf-8")):
-                p = Program(**d)
-                self._programs[p.id] = p
+        if not self.config_file.exists():
+            return
+        loaded: list[tuple[float, int, Program]] = []
+        for i, d in enumerate(json.loads(self.config_file.read_text(encoding="utf-8"))):
+            # order が無い・数値でない・重複している・飛んでいる等でも落とさない。
+            # 使える order で安定ソートし(同値や不正値はファイル上の位置順)、振り直す。
+            key = _coerce_order(d.get("order"))
+            loaded.append((key, i, Program(**{**d, "order": 0})))
+        loaded.sort(key=lambda t: t[:2])
+        for _, _, p in loaded:
+            self._programs[p.id] = p
+        self._renumber()
+
+    def _renumber(self) -> None:
+        """辞書の並びを正として order を 0..n-1 に振り直す。"""
+        for i, p in enumerate(self._programs.values()):
+            p.order = i
 
     def _save(self) -> None:
+        self._renumber()
         data = [p.model_dump() for p in self._programs.values()]
         tmp = self.config_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -163,11 +187,19 @@ class Manager:
 
     def update(self, pid: str, body: ProgramIn) -> Program:
         with self._lock:
-            self.get(pid)
-            p = Program(id=pid, **body.model_dump())
-            self._programs[pid] = p
+            old = self.get(pid)
+            p = Program(id=pid, order=old.order, **body.model_dump())
+            self._programs[pid] = p  # 既存キーへの代入なので辞書上の位置は変わらない
             self._save()
             return p
+
+    def reorder(self, ids: list[str]) -> None:
+        """ids の順に並べ替える。未知の id・重複は無視し、含まれないものは元の順で後ろに回す。"""
+        with self._lock:
+            first = [i for i in dict.fromkeys(ids) if i in self._programs]
+            rest = [i for i in self._programs if i not in first]
+            self._programs = {i: self._programs[i] for i in first + rest}
+            self._save()
 
     def delete(self, pid: str) -> None:
         self.get(pid)

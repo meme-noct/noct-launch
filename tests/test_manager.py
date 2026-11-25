@@ -22,6 +22,94 @@ def test_crud_persists(tmp_path):
         m.get(p.id)
 
 
+def _names(home) -> list[str]:
+    return [p.name for p in Manager(home).list()]
+
+
+def test_new_programs_get_sequential_order(tmp_path):
+    m = Manager(tmp_path)
+    for n in "abc":
+        m.create(prog(SLEEPER, name=n))
+    assert [p.order for p in m.list()] == [0, 1, 2]
+    m.delete(m.list()[0].id)  # 欠番ができても詰め直される
+    assert [(p.name, p.order) for p in m.list()] == [("b", 0), ("c", 1)]
+
+
+def test_update_keeps_position(tmp_path):
+    m = Manager(tmp_path)
+    a, b = m.create(prog(SLEEPER, name="a")), m.create(prog(SLEEPER, name="b"))
+    m.update(a.id, prog(SLEEPER, name="a2"))
+    assert _names(tmp_path) == ["a2", "b"]
+    assert m.get(a.id).order == 0 and m.get(b.id).order == 1
+
+
+def test_reorder_persists(tmp_path):
+    m = Manager(tmp_path)
+    ids = [m.create(prog(SLEEPER, name=n)).id for n in "abc"]
+    m.reorder([ids[2], ids[0], ids[1]])
+    assert [p.order for p in m.list()] == [0, 1, 2]
+    assert _names(tmp_path) == ["c", "a", "b"]
+
+
+def test_reorder_ignores_unknown_duplicate_and_missing(tmp_path):
+    m = Manager(tmp_path)
+    c = [m.create(prog(SLEEPER, name=n)).id for n in "abc"][2]
+    # 未知 id・重複は無視。指定のなかった a, b は元の順で後ろへ
+    m.reorder(["nope", c, c])
+    assert _names(tmp_path) == ["c", "a", "b"]
+    m.reorder([])
+    assert _names(tmp_path) == ["c", "a", "b"]
+
+
+def _write_raw(home, entries: list[dict]) -> None:
+    import json
+
+    (home / "programs.json").write_text(json.dumps(entries), encoding="utf-8")
+
+
+def _raw(id: str, **kw) -> dict:
+    return {"id": id, "name": id, "command": "x", **kw}
+
+
+MISSING = object()  # order キー自体が無い
+
+
+@pytest.mark.parametrize(
+    "orders, expected",
+    [
+        # order 項目なし(旧形式): ファイル上の順
+        ([MISSING, MISSING, MISSING], ["a", "b", "c"]),
+        # 飛び番・負数: 昇順に詰め直す
+        ([50, -3, 7], ["b", "c", "a"]),
+        # 重複: 同値はファイル上の順
+        ([1, 1, 0], ["c", "a", "b"]),
+        # 不正値(文字列・null・bool・NaN相当・配列)は末尾でファイル順
+        (["x", 0, None], ["b", "a", "c"]),
+        ([True, 1, [2]], ["b", "a", "c"]),
+        ([1.5, 0.5, 1e999], ["b", "a", "c"]),
+    ],
+)
+def test_load_repairs_bad_order(tmp_path, orders, expected):
+    _write_raw(
+        tmp_path,
+        [
+            _raw(n, **({} if o is MISSING else {"order": o}))
+            for n, o in zip("abc", orders, strict=True)
+        ],
+    )
+
+    m = Manager(tmp_path)  # 例外にならない
+    assert [p.name for p in m.list()] == expected
+    assert [p.order for p in m.list()] == [0, 1, 2]
+    # 保存し直すと連番で書き出される
+    m.reorder([p.id for p in m.list()])
+    import json
+
+    saved = json.loads((tmp_path / "programs.json").read_text(encoding="utf-8"))
+    assert [d["order"] for d in saved] == [0, 1, 2]
+    assert _names(tmp_path) == expected
+
+
 def test_start_stop(mgr):
     p = mgr.create(prog(SLEEPER, stop_timeout=0.5))
     assert mgr.status(p.id)["state"] == "stopped"
