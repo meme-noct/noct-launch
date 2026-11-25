@@ -7,7 +7,7 @@ import uvicorn
 
 def main() -> None:
     ap = argparse.ArgumentParser(prog="noct-lunch")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=29831)
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
 

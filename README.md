@@ -1,0 +1,59 @@
+# noct-lunch
+
+Windows 専用の、常駐 CLI プログラム用ランチャー。
+
+## 主な機能
+
+- タスクトレイへの常駐
+- CLI プログラムの起動・停止・再起動
+- コンソールログの表示
+- プロセスツリー単位の CPU使用率・メモリ消費量の表示
+
+## セットアップ
+
+必要なもの: Windows、[uv](https://docs.astral.sh/uv/)(Python 本体は uv で入ります)
+
+```powershell
+git clone <このリポジトリの URL>
+cd noct-lunch
+uv sync
+```
+
+## 実行
+
+```powershell
+uv run noct-lunch
+```
+
+http://127.0.0.1:29831/ がブラウザで開きます。
+
+| オプション | 内容 |
+|---|---|
+| `--port N` | ポートを変更する |
+| `--no-browser` | ブラウザを自動で開かない |
+
+### タスクトレイ版
+
+コンソールなしで常駐させたい場合はこちら。
+
+```powershell
+uv run noct-lunch-tray
+```
+
+トレイアイコンのメニューから「UIを開く」「終了」ができます。ポート変更は `--port N` です。
+
+## データの保存先
+
+`~/.noct-lunch` に、プログラム定義(`programs.json`)とログ(`logs/<id>.log`)を保存します。環境変数 `NOCT_LUNCH_HOME` で変更できます。
+
+## 開発
+
+```powershell
+uv run pytest -q          # テスト(実際にプロセスを起動するので Windows 専用)
+uv run ruff check .       # Lint(--fix で自動修正)
+uv run ruff format .      # 整形
+```
+
+## 注意
+
+任意のコマンドを実行できるアプリなので、`127.0.0.1` にのみバインドしています。外部に公開しないでください。

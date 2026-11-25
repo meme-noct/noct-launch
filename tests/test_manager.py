@@ -37,6 +37,8 @@ def test_stop_kills_whole_tree(mgr):
     wait_until(lambda: "hello" in mgr.read_log(p.id))
     root = psutil.Process(mgr.status(p.id)["pid"])
     tree = [root, *root.children(recursive=True)]
+    # Windows の venv の python.exe は、実体のインタプリタを別プロセスで起動する
+    # ランチャーにすぎない。python 1つでも2プロセスに見えるので >= で比べる。
     assert len(tree) >= 2
 
     mgr.stop(p.id)
@@ -78,7 +80,7 @@ def test_sampling(mgr):
     mgr._sample_one(run)
     mgr._sample_one(run)
     st = mgr.status(p.id)
-    assert st["nproc"] >= 1
+    assert st["nproc"] >= 1  # venv の python.exe ランチャーのため 1 とは限らない
     assert st["mem"] > 0
     assert len(st["cpu_hist"]) == 2 and st["cpu"] >= 0
 

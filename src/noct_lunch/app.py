@@ -31,7 +31,11 @@ app = FastAPI(title="noct-lunch", lifespan=lifespan, docs_url=None, redoc_url=No
 
 @app.middleware("http")
 async def local_only(request: Request, call_next):
-    """Block DNS-rebinding (Host) and cross-site requests (Origin)."""
+    """DNS rebinding(Host)と CSRF(Origin)を防ぐ。
+
+    任意のコマンドを実行できるアプリなので、どちらのチェックも外さないこと。
+    テストの TestClient には base_url="http://127.0.0.1" が必要(なければ 403)。
+    """
     host = (request.headers.get("host") or "").rsplit(":", 1)[0]
     if host not in LOCAL_HOSTS:
         return JSONResponse({"detail": "bad host"}, status_code=403)

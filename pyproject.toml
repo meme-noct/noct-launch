@@ -7,6 +7,8 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.30",
     "psutil>=6.0",
+    "pystray>=0.19",
+    "pillow>=10",
 ]
 
 [dependency-groups]
@@ -21,6 +23,9 @@ testpaths = ["tests"]
 
 [project.scripts]
 noct-lunch = "noct_lunch.__main__:main"
+
+[project.gui-scripts]
+noct-lunch-tray = "noct_lunch.tray:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -46,6 +46,7 @@ class Run:
     proc: subprocess.Popen
     started_at: float
     stopping: bool = False
+    # pid -> Process。CPU 使用率の計測に使い回す(_sample_one 参照)
     ps_cache: dict[int, psutil.Process] = field(default_factory=dict)
     cpu: collections.deque = field(
         default_factory=lambda: collections.deque(maxlen=HISTORY_LEN)
@@ -126,9 +127,13 @@ class Manager:
             if run and run.proc.poll() is None:
                 raise RuntimeError("already running")
 
+            # Python の子プロセスがすぐログを出すように PYTHONUNBUFFERED を注入する
             env = {**os.environ, "PYTHONUNBUFFERED": "1", **prog.env}
+            # CTRL_BREAK_EVENT で穏やかに止めるため、独立したプロセスグループにする
             flags = subprocess.CREATE_NEW_PROCESS_GROUP
-            # With no console of our own (pythonw), avoid popping up windows.
+            # CREATE_NO_WINDOW を付けると子が別コンソールになり CTRL_BREAK_EVENT が
+            # 届かなくなる。そのため、自前のコンソールがないとき(pythonw)だけ付ける。
+            # (tray.py は非表示コンソールを確保するので、ここでは付かない)
             if not ctypes.windll.kernel32.GetConsoleWindow():
                 flags |= subprocess.CREATE_NO_WINDOW
 
@@ -136,6 +141,8 @@ class Manager:
                 stamp = time.strftime("%Y-%m-%d %H:%M:%S")
                 log.write(f"\n===== start {stamp}: {prog.command}\n".encode())
                 log.flush()
+                # command は1つの文字列のまま渡す(Windows のコマンドライン解釈に
+                # 従い、シェルは使わない)
                 proc = subprocess.Popen(
                     prog.command,
                     cwd=prog.cwd or None,
@@ -156,9 +163,13 @@ class Manager:
             return
         timeout = prog.stop_timeout if prog else 5.0
         run.stopping = True
+        # シグナルを送る「前」にツリー全体を記録しておく。送った後だと親が先に終了し、
+        # 孤児になった孫プロセスを children() で辿れず取りこぼす。
         victims = self._tree(run.proc.pid)
         if run.proc.poll() is None:
-            try:  # works only while we share a console with the child
+            # 子に届くのは、こちらにコンソールがあるときだけ。pythonw で
+            # コンソールがないと何も起きず、timeout 待ちのあと強制終了になる。
+            try:
                 run.proc.send_signal(signal.CTRL_BREAK_EVENT)
             except Exception:  # noqa: S110, BLE001 送れなくても後段の wait/kill で止まる
                 pass
@@ -166,7 +177,7 @@ class Manager:
                 run.proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 pass
-        # whatever is left (incl. orphaned grandchildren) goes down hard
+        # 残っているもの(孤児になった孫を含む)は強制終了する
         for p in victims:
             try:
                 p.kill()
@@ -225,9 +236,9 @@ class Manager:
         alive = set()
         for p in procs:
             alive.add(p.pid)
-            cached = run.ps_cache.setdefault(
-                p.pid, p
-            )  # keep object: cpu_percent needs state
+            # cpu_percent(None) は前回呼び出しからの差分を返すので、呼び出しを
+            # またいで同じ Process オブジェクトを使う必要がある
+            cached = run.ps_cache.setdefault(p.pid, p)
             try:
                 cpu += cached.cpu_percent(None)
                 mem += cached.memory_info().rss
@@ -236,7 +247,9 @@ class Manager:
         for gone in set(run.ps_cache) - alive:
             del run.ps_cache[gone]
         run.nproc = len(procs)
-        run.cpu.append(round(cpu / NCPU, 1))  # % of whole machine, like Task Manager
+        # psutil はコア単位(最大 100×コア数)なので、コア数で割ってマシン全体に
+        # 対する割合にする(タスクマネージャーと同じ)
+        run.cpu.append(round(cpu / NCPU, 1))
         run.mem.append(mem)
 
     def sampler_loop(self) -> None:
