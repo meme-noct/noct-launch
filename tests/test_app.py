@@ -13,11 +13,13 @@ def client(tmp_path, monkeypatch):
 
 
 def test_index(client):
+    """UI の HTML が配信されること(static の配置ミスを検出する)。"""
     r = client.get("/")
     assert r.status_code == 200 and "noct-lunch" in r.text
 
 
 def test_rejects_foreign_host_and_origin(client):
+    """任意のコマンドを実行できるため、DNS rebinding と CSRF の対策が外れていないこと。"""
     assert (
         client.get("/api/programs", headers={"Host": "evil.example"}).status_code == 403
     )
@@ -36,6 +38,7 @@ def test_rejects_foreign_host_and_origin(client):
 
 
 def test_validation(client):
+    """不正な入力や存在しない id が、500 ではなく適切なエラーになること。"""
     assert (
         client.post("/api/programs", json={"name": "", "command": "x"}).status_code
         == 422
@@ -44,6 +47,9 @@ def test_validation(client):
 
 
 def test_lifecycle_via_api(client):
+    """UI が使う一連の操作が API 経由でつながって動き、
+    状態に応じたステータスコードを返すこと。
+    """
     p = client.post(
         "/api/programs", json={"name": "s", "command": SLEEPER, "stop_timeout": 0.5}
     ).json()
@@ -62,6 +68,9 @@ def test_lifecycle_via_api(client):
 
 
 def test_reorder_via_api(client):
+    """並び替え API が反映されること。
+    パス order が pid と解釈されるルート定義順の誤りも検出する。
+    """
     ids = [
         client.post("/api/programs", json={"name": n, "command": "x"}).json()["id"]
         for n in "abc"
@@ -82,6 +91,9 @@ def test_reorder_via_api(client):
 
 
 def test_bad_command_reports_400(client):
+    """起動できないコマンドの失敗が、500 ではなく
+    原因の分かるエラーとして UI に返ること。
+    """
     p = client.post(
         "/api/programs", json={"name": "b", "command": "no-such-exe-xyz"}
     ).json()

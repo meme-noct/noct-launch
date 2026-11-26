@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -78,6 +79,30 @@ def default_cwd(command: str) -> str | None:
     if path.drive and path.is_absolute() and path.parent.is_dir():
         return str(path.parent)
     return None
+
+
+def clean_env() -> dict[str, str]:
+    """ランチャー自身の venv の影響を除いた環境変数を返す。
+
+    `uv run` は VIRTUAL_ENV を設定し、PATH の先頭に venv の Scripts を足す。
+    そのまま子に渡すと、子の python や uv がランチャーの venv を使おうとする。
+    """
+    env = dict(os.environ)  # Windows ではキーが大文字に揃う
+    if sys.prefix == sys.base_prefix:  # venv の外で動いている
+        return env
+
+    def norm(p: str) -> str:
+        return os.path.normcase(os.path.normpath(p))
+
+    # 自分の venv を指しているときだけ消す
+    if "VIRTUAL_ENV" in env and norm(env["VIRTUAL_ENV"]) == norm(sys.prefix):
+        del env["VIRTUAL_ENV"]
+    if "PATH" in env:
+        scripts = norm(os.path.join(sys.prefix, "Scripts"))
+        env["PATH"] = os.pathsep.join(
+            p for p in env["PATH"].split(os.pathsep) if norm(p) != scripts
+        )
+    return env
 
 
 class ProgramIn(BaseModel):
@@ -278,7 +303,7 @@ class Manager:
             # なるのを防ぐ。ログは UTF-8 優先で読むのでそのまま表示できる。
             # prog.env で上書きできる。
             env = {
-                **os.environ,
+                **clean_env(),
                 "PYTHONUNBUFFERED": "1",
                 "PYTHONIOENCODING": "utf-8",
                 **prog.env,
@@ -436,11 +461,14 @@ class Manager:
         d = self._workdir(pid)
         before = foreground.snapshot(_TERMINAL_CLASSES)
         if shutil.which("wt"):
-            subprocess.Popen(["wt", "-d", d])
+            subprocess.Popen(["wt", "-d", d], env=clean_env())
         else:
             # Windows Terminal が無ければ新しいコンソールで cmd を開く
             subprocess.Popen(
-                ["cmd.exe"], cwd=d, creationflags=subprocess.CREATE_NEW_CONSOLE
+                ["cmd.exe"],
+                cwd=d,
+                env=clean_env(),
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
             )
         foreground.front_new_window(_TERMINAL_CLASSES, before)
 
