@@ -1,6 +1,6 @@
 # noct-lunch
 
-Windows 専用の、常駐 CLI プログラム用ランチャー。
+Windows 専用の、常駐 CLI プログラム用ランチャー
 
 ## 主な機能
 
