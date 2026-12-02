@@ -2,20 +2,54 @@ import pytest
 from conftest import SLEEPER
 from fastapi.testclient import TestClient
 
-from noct_lunch.app import app
+from noct_lunch.app import TOKEN, app
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def anon(tmp_path, monkeypatch):
+    """トークンを持たない(Cookie のない)クライアント。"""
     monkeypatch.setenv("NOCT_LUNCH_HOME", str(tmp_path))
     with TestClient(app, base_url="http://127.0.0.1") as c:
         yield c
+
+
+@pytest.fixture
+def client(anon):
+    """トークン付き URL を開いて Cookie を受け取った後のクライアント。"""
+    assert anon.get(f"/?token={TOKEN}").status_code == 200
+    return anon
 
 
 def test_index(client):
     """UI の HTML が配信されること(static の配置ミスを検出する)。"""
     r = client.get("/")
     assert r.status_code == 200 and "noct-lunch" in r.text
+
+
+def test_requires_token(anon):
+    """127.0.0.1 に届く者なら誰でも任意のコマンドを実行できる状態を防ぐため、
+    トークンなし・誤ったトークンでは UI も API も使えないこと。
+    """
+    assert anon.get("/").status_code == 401
+    assert anon.get("/api/programs").status_code == 401
+    r = anon.post("/api/programs", json={"name": "x", "command": "x"})
+    assert r.status_code == 401
+    assert anon.get("/?token=wrong").status_code == 401
+    # 非 ASCII のトークンでも 500 にならない
+    assert anon.get("/?token=あ").status_code == 401
+    anon.cookies.set("noct_lunch_token_80", "wrong")
+    assert anon.get("/api/programs").status_code == 401
+
+
+def test_token_exchanged_for_cookie(anon):
+    """トークンを URL に残さず(リダイレクトで消す)、JS から読めず
+    他サイト起点のリクエストに付かない Cookie に交換すること。
+    """
+    r = anon.get(f"/?token={TOKEN}", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie
+    assert anon.get("/api/programs").status_code == 200
 
 
 def test_rejects_foreign_host_and_origin(client):

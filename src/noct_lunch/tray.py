@@ -10,6 +10,7 @@ import pystray
 import uvicorn
 from PIL import Image, ImageDraw
 
+from .app import login_url
 from .manager import default_home
 from .opener import open_when_ready
 
@@ -63,13 +64,16 @@ def main() -> None:
     ap = argparse.ArgumentParser(prog="noct-lunch-tray")
     ap.add_argument("--port", type=int, default=29831)
     args = ap.parse_args()
-    url = f"http://127.0.0.1:{args.port}/"
-
     # 二重起動防止(ハンドルはプロセス終了まで保持する)
     mutex = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX_NAME)
     if ctypes.windll.kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
-        webbrowser.open(url)
+        # 起動済みのインスタンスのトークンは知りようがない(ファイルに書かない方針)。
+        # Cookie が残っていればそのまま開け、なければ案内ページが出る。
+        webbrowser.open(f"http://127.0.0.1:{args.port}/")
         return
+
+    # 「UIを開く」でも常にトークン付きで開く(Cookie が消えていても入れるように)
+    url = login_url(args.port)
 
     ensure_hidden_console()
     redirect_std_streams()

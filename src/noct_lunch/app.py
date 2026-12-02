@@ -1,18 +1,57 @@
 from __future__ import annotations
 
+import secrets
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+)
 from pydantic import BaseModel
 
 from .manager import Manager, ProgramIn
 
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+
+# 起動ごとに作り直すアクセストークン(Jupyter 方式)。ファイルには書かない。
+# 同じマシンの別ユーザーのプロセスや、Host / Origin チェックをすり抜ける
+# ブラウザ経由の攻撃から、127.0.0.1 の口を守るため。
+TOKEN = secrets.token_urlsafe(32)
+# ランチャーを再起動すればトークンが変わって無効になるので、期限は長めでよい。
+# ブラウザを閉じても締め出されないよう、セッション Cookie にはしない。
+COOKIE_MAX_AGE = 30 * 24 * 3600
+
+UNAUTHORIZED_HTML = """<!doctype html><meta charset="utf-8"><title>noct-lunch</title>
+<p>noct-lunch: 認証が必要です。</p>
+<p>タスクトレイの「UIを開く」か、コンソールに表示された URL(<code>?token=</code> 付き)から開いてください。
+ランチャーを再起動した場合は、以前の URL は使えません。</p>"""
+
+
+def login_url(port: int) -> str:
+    """トークン付きの UI の URL(ブラウザで開く用)。"""
+    return f"http://127.0.0.1:{port}/?token={TOKEN}"
+
+
+def _token_ok(value: str | None) -> bool:
+    # str 同士だと非 ASCII を含む入力で TypeError になるので bytes で比べる
+    return value is not None and secrets.compare_digest(
+        value.encode("utf-8"), TOKEN.encode("ascii")
+    )
+
+
+def _cookie_name(request: Request) -> str:
+    # Cookie はポートで分離されないため、ポートごとに名前を変える
+    # (別ポートで2つ起動したときに上書きし合わないように)
+    return f"noct_lunch_token_{request.url.port or 80}"
+
 
 manager: Manager | None = None
 
@@ -36,6 +75,7 @@ async def local_only(request: Request, call_next):
 
     任意のコマンドを実行できるアプリなので、どちらのチェックも外さないこと。
     テストの TestClient には base_url="http://127.0.0.1" が必要(なければ 403)。
+    続けてトークンを検証する(_require_token)。
     """
     host = (request.headers.get("host") or "").rsplit(":", 1)[0]
     if host not in LOCAL_HOSTS:
@@ -43,7 +83,37 @@ async def local_only(request: Request, call_next):
     origin = request.headers.get("origin")
     if origin and urlsplit(origin).hostname not in LOCAL_HOSTS:
         return JSONResponse({"detail": "bad origin"}, status_code=403)
-    return await call_next(request)
+    return await _require_token(request, call_next)
+
+
+async def _require_token(request: Request, call_next):
+    """トークンを持たないリクエストを拒否する。
+
+    `/?token=...` で来たら Cookie に交換し、トークンを消した URL へリダイレクトする
+    (アドレスバーや画面共有にトークンを残さないため)。Cookie は HttpOnly(JS から
+    読ませない)と SameSite=Strict(他サイト起点のリクエストに付けさせない)にする。
+    Host / Origin のチェックとは独立した防御なので、どちらかを外す理由にしないこと。
+    """
+    name = _cookie_name(request)
+    query = request.query_params.get("token")
+    if request.url.path == "/" and query is not None:
+        if not _token_ok(query):
+            return HTMLResponse(UNAUTHORIZED_HTML, status_code=401)
+        resp = RedirectResponse("/", status_code=303)
+        resp.set_cookie(
+            name,
+            TOKEN,
+            max_age=COOKIE_MAX_AGE,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+        return resp
+    if _token_ok(request.cookies.get(name)):
+        return await call_next(request)
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    return HTMLResponse(UNAUTHORIZED_HTML, status_code=401)
 
 
 def _view(pid: str) -> dict:

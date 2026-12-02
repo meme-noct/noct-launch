@@ -72,6 +72,8 @@ let programs = [], editingId = null, logId = null;
 
 async function api(method, url, body) {
   const r = await fetch(url, { method, headers: body ? {'Content-Type':'application/json'} : {}, body: body ? JSON.stringify(body) : undefined });
+  // ランチャーを再起動するとトークンが変わり、以前の Cookie は無効になる
+  if (r.status === 401) throw new Error('認証が切れました。トレイの「UIを開く」か、コンソールに表示された URL から開き直してください');
   if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail ?? d; } catch {} throw new Error(typeof d === 'string' ? d : JSON.stringify(d)); }
   return r.status === 204 ? null : r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
 }
