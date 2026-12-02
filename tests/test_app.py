@@ -71,6 +71,38 @@ def test_rejects_foreign_host_and_origin(client):
     )
 
 
+def test_rejects_cross_site_writes(client):
+    """Origin を付けない他サイト起点の書き込みでも、任意コマンド登録を許さないこと。
+    読み取り・同一オリジン・ヘッダなしのクライアント(curl 等)は妨げない。
+    """
+    body = {"name": "x", "command": "x"}
+    for site in ("cross-site", "same-site"):
+        r = client.post("/api/programs", headers={"Sec-Fetch-Site": site}, json=body)
+        assert r.status_code == 403
+    r = client.get("/api/programs", headers={"Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 200
+    r = client.post(
+        "/api/programs", headers={"Sec-Fetch-Site": "same-origin"}, json=body
+    )
+    assert r.status_code == 201
+
+
+def test_security_headers(client):
+    """iframe への埋め込み(クリックジャッキング)や MIME スニッフィング、
+    Referer 経由の URL 漏れを防ぐヘッダが、正常応答にも拒否応答にも付くこと。
+    """
+    for r in (
+        client.get("/"),
+        client.get("/api/programs", headers={"Host": "evil.example"}),  # 403
+        client.get("/?token=wrong"),  # 401
+    ):
+        h = r.headers
+        assert h["x-frame-options"] == "DENY"
+        assert h["content-security-policy"] == "frame-ancestors 'none'"
+        assert h["x-content-type-options"] == "nosniff"
+        assert h["referrer-policy"] == "no-referrer"
+
+
 def test_validation(client):
     """不正な入力や存在しない id が、500 ではなく適切なエラーになること。"""
     assert (

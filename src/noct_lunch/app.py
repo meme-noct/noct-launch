@@ -20,6 +20,16 @@ from .manager import Manager, ProgramIn
 
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
+SECURITY_HEADERS = {
+    # クリックジャッキング対策(古いブラウザ向けの X-Frame-Options と CSP の両方)
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    # 「URLを開く」で外部へ出るとき、Referer 経由で URL が漏れないように
+    "Referrer-Policy": "no-referrer",
+}
 
 # 起動ごとに作り直すアクセストークン(Jupyter 方式)。ファイルには書かない。
 # 同じマシンの別ユーザーのプロセスや、Host / Origin チェックをすり抜ける
@@ -83,7 +93,28 @@ async def local_only(request: Request, call_next):
     origin = request.headers.get("origin")
     if origin and urlsplit(origin).hostname not in LOCAL_HOSTS:
         return JSONResponse({"detail": "bad origin"}, status_code=403)
+    # Origin が付かない書き込み(古い形式のフォーム送信など)も、ブラウザが付ける
+    # Sec-Fetch-Site で弾く。ヘッダのない非ブラウザのクライアント(curl 等)は通す。
+    site = request.headers.get("sec-fetch-site")
+    if (
+        request.method not in SAFE_METHODS
+        and site is not None
+        and site not in ALLOWED_FETCH_SITES
+    ):
+        return JSONResponse({"detail": "cross-site request"}, status_code=403)
     return await _require_token(request, call_next)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """全レスポンス(401 / 403 を含む)にブラウザ向けの防御ヘッダを付ける。
+
+    local_only より後に登録して外側に置くことで、拒否応答にも付く。
+    Cache-Control: no-store は付けない(静的ファイルの再取得が増えるだけのため)。
+    """
+    resp = await call_next(request)
+    resp.headers.update(SECURITY_HEADERS)
+    return resp
 
 
 async def _require_token(request: Request, call_next):
