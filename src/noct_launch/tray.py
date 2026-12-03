@@ -15,7 +15,7 @@ from .manager import default_home
 from .opener import open_when_ready
 
 SW_HIDE = 0
-MUTEX_NAME = "Local\\noct-lunch-tray"
+MUTEX_NAME = "Local\\noct-launch-tray"
 ERROR_ALREADY_EXISTS = 183
 
 
@@ -61,7 +61,7 @@ def make_icon() -> Image.Image:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="noct-lunch-tray")
+    ap = argparse.ArgumentParser(prog="noct-launch-tray")
     ap.add_argument("--port", type=int, default=29831)
     args = ap.parse_args()
     # 二重起動防止(ハンドルはプロセス終了まで保持する)
@@ -82,7 +82,7 @@ def main() -> None:
     # log_config=None: pythonw では sys.stdout / stderr が None になり、
     # uvicorn の既定ログ設定が isatty() を呼んで落ちる(出力は tray.log へ)
     config = uvicorn.Config(
-        "noct_lunch.app:app",
+        "noct_launch.app:app",
         host="127.0.0.1",
         port=args.port,
         log_level="warning",
@@ -105,9 +105,9 @@ def main() -> None:
         icon.stop()
 
     icon = pystray.Icon(
-        "noct-lunch",
+        "noct-launch",
         make_icon(),
-        "noct-lunch",
+        "noct-launch",
         menu=pystray.Menu(
             pystray.MenuItem("UIを開く", open_ui, default=True),
             pystray.MenuItem("終了", quit_app),

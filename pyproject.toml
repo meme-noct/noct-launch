@@ -1,5 +1,5 @@
 [project]
-name = "noct-lunch"
+name = "noct-launch"
 version = "0.1.0"
 description = "Personal launcher for resident CLI programs (Windows)"
 requires-python = ">=3.11"
@@ -25,14 +25,14 @@ dev = [
 testpaths = ["tests"]
 
 [project.scripts]
-noct-lunch = "noct_lunch.__main__:main"
+noct-launch = "noct_launch.__main__:main"
 
 [project.gui-scripts]
-noct-lunch-tray = "noct_lunch.tray:main"
+noct-launch-tray = "noct_launch.tray:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/noct_lunch"]
+packages = ["src/noct_launch"]

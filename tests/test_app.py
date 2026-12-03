@@ -2,13 +2,13 @@ import pytest
 from conftest import SLEEPER
 from fastapi.testclient import TestClient
 
-from noct_lunch.app import TOKEN, app
+from noct_launch.app import TOKEN, app
 
 
 @pytest.fixture
 def anon(tmp_path, monkeypatch):
     """トークンを持たない(Cookie のない)クライアント。"""
-    monkeypatch.setenv("NOCT_LUNCH_HOME", str(tmp_path))
+    monkeypatch.setenv("NOCT_LAUNCH_HOME", str(tmp_path))
     with TestClient(app, base_url="http://127.0.0.1") as c:
         yield c
 
@@ -23,7 +23,7 @@ def client(anon):
 def test_index(client):
     """UI の HTML が配信されること(static の配置ミスを検出する)。"""
     r = client.get("/")
-    assert r.status_code == 200 and "noct-lunch" in r.text
+    assert r.status_code == 200 and "noct-launch" in r.text
 
 
 def test_requires_token(anon):
@@ -37,7 +37,7 @@ def test_requires_token(anon):
     assert anon.get("/?token=wrong").status_code == 401
     # 非 ASCII のトークンでも 500 にならない
     assert anon.get("/?token=あ").status_code == 401
-    anon.cookies.set("noct_lunch_token_80", "wrong")
+    anon.cookies.set("noct_launch_token_80", "wrong")
     assert anon.get("/api/programs").status_code == 401
 
 

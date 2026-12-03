@@ -29,9 +29,9 @@ LOG_RETENTION_DAYS = 14
 
 
 def default_home() -> Path:
-    # 既定はリポジトリ直下の data/(src/noct_lunch/manager.py の2つ上がリポジトリ)
+    # 既定はリポジトリ直下の data/(src/noct_launch/manager.py の2つ上がリポジトリ)
     return Path(
-        os.environ.get("NOCT_LUNCH_HOME", Path(__file__).resolve().parents[2] / "data")
+        os.environ.get("NOCT_LAUNCH_HOME", Path(__file__).resolve().parents[2] / "data")
     )
 
 

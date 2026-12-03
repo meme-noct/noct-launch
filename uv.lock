@@ -140,7 +140,7 @@ wheels = [
 ]
 
 [[package]]
-name = "noct-lunch"
+name = "noct-launch"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

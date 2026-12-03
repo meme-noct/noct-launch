@@ -7,8 +7,8 @@ import psutil
 import pytest
 from conftest import EXIT0, EXIT3, PY, SLEEPER, TREE, prog, wait_until
 
-from noct_lunch import manager
-from noct_lunch.manager import Manager, clean_env, default_cwd
+from noct_launch import manager
+from noct_launch.manager import Manager, clean_env, default_cwd
 
 
 def test_crud_persists(tmp_path):

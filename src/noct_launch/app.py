@@ -39,8 +39,8 @@ TOKEN = secrets.token_urlsafe(32)
 # ブラウザを閉じても締め出されないよう、セッション Cookie にはしない。
 COOKIE_MAX_AGE = 30 * 24 * 3600
 
-UNAUTHORIZED_HTML = """<!doctype html><meta charset="utf-8"><title>noct-lunch</title>
-<p>noct-lunch: 認証が必要です。</p>
+UNAUTHORIZED_HTML = """<!doctype html><meta charset="utf-8"><title>noct-launch</title>
+<p>noct-launch: 認証が必要です。</p>
 <p>タスクトレイの「UIを開く」か、コンソールに表示された URL(<code>?token=</code> 付き)から開いてください。
 ランチャーを再起動した場合は、以前の URL は使えません。</p>"""
 
@@ -60,7 +60,7 @@ def _token_ok(value: str | None) -> bool:
 def _cookie_name(request: Request) -> str:
     # Cookie はポートで分離されないため、ポートごとに名前を変える
     # (別ポートで2つ起動したときに上書きし合わないように)
-    return f"noct_lunch_token_{request.url.port or 80}"
+    return f"noct_launch_token_{request.url.port or 80}"
 
 
 manager: Manager | None = None
@@ -76,7 +76,7 @@ async def lifespan(app: FastAPI):
     manager.stop_all()
 
 
-app = FastAPI(title="noct-lunch", lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="noct-launch", lifespan=lifespan, docs_url=None, redoc_url=None)
 
 
 @app.middleware("http")

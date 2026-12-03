@@ -1,4 +1,4 @@
-# noct-lunch
+# noct-launch
 
 Windows 専用の、常駐 CLI プログラム用ランチャー
 
@@ -15,14 +15,14 @@ Windows 専用の、常駐 CLI プログラム用ランチャー
 
 ```powershell
 git clone <このリポジトリの URL>
-cd noct-lunch
+cd noct-launch
 uv sync
 ```
 
 ## 実行
 
 ```powershell
-uv run noct-lunch
+uv run noct-launch
 ```
 
 トークン付きの URL(`http://127.0.0.1:29831/?token=...`)がブラウザで開きます。同じ URL がコンソールにも表示されるので、別のブラウザで開くときはそれを使ってください。トークンは起動ごとに変わります。
@@ -34,7 +34,7 @@ uv run noct-lunch
 
 ### タスクトレイ版
 
-リポジトリ直下の `noct-lunch-tray.bat` で実行できます。
+リポジトリ直下の `noct-launch-tray.bat` で実行できます。
 
 ポートを変えたい場合は bat 内の `ArgumentList` に `'--port','N'` を追記してください。
 
@@ -43,7 +43,7 @@ uv run noct-lunch
 
 ## データの保存先
 
-リポジトリ直下の `data/` に、プログラム定義(`programs.json`)とログ(`logs/<id>.YYYY-MM-DD.log`。日次で分け、14日を過ぎたものは削除)を保存します。環境変数 `NOCT_LUNCH_HOME` で変更できます。
+リポジトリ直下の `data/` に、プログラム定義(`programs.json`)とログ(`logs/<id>.YYYY-MM-DD.log`。日次で分け、14日を過ぎたものは削除)を保存します。環境変数 `NOCT_LAUNCH_HOME` で変更できます。
 
 ## 開発
 

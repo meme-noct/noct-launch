@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from noct_lunch.manager import Manager, ProgramIn
+from noct_launch.manager import Manager, ProgramIn
 
 PY = f'"{sys.executable}"'
 

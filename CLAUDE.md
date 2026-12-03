@@ -1,4 +1,4 @@
-# noct-lunch
+# noct-launch
 
 個人用・Windows専用の常駐CLIプログラム用ランチャー。設定済みのコマンドを起動・停止・再起動し、プロセスツリーのCPU・メモリ・ログをブラウザUIで見られる。
 
@@ -6,18 +6,18 @@
 
 ## コマンド
 
-- 起動: `uv run noct-lunch`(http://127.0.0.1:29831/ が開く。`--port N` でポート変更、`--no-browser` でブラウザを開かない)
+- 起動: `uv run noct-launch`(http://127.0.0.1:29831/ が開く。`--port N` でポート変更、`--no-browser` でブラウザを開かない)
 - テスト: `uv run pytest -q`。実際にプロセスを起動するので Windows 上でしか動かない。
 - Lint / 整形: `uv run ruff check .` と `uv run ruff format .`(dev 依存。`--fix` で自動修正)
-- データ: `<repo>/data`(`programs.json` と `logs/<id>.YYYY-MM-DD.log`。日次で分け、14日で削除)。環境変数 `NOCT_LUNCH_HOME` で変更できる。
+- データ: `<repo>/data`(`programs.json` と `logs/<id>.YYYY-MM-DD.log`。日次で分け、14日で削除)。環境変数 `NOCT_LAUNCH_HOME` で変更できる。
 
 ## 構成
 
-- `src/noct_lunch/manager.py`: 中核。プログラム定義の保存・読み込み、プロセスの起動・停止、CPU・メモリの計測、ログ末尾の読み出し。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中のプログラムを2秒ごとに計測する。
-- `src/noct_lunch/jobobject.py`: ctypes による Job Object(`KILL_ON_JOB_CLOSE`)。ランチャーが強制終了されても、配下のプログラムが道連れで終了する。
-- `src/noct_lunch/app.py`: FastAPI の薄い層と、Host / Origin をチェックするミドルウェア。
-- `src/noct_lunch/tray.py`: タスクトレイ常駐版(`noct-lunch-tray`、gui-scripts なのでコンソールなしで起動する。`--port N` のみ)。uvicorn をスレッドで動かし、メインスレッドは pystray。ミューテックスで二重起動を防ぐ。
-- `src/noct_lunch/static/index.html`: UI のすべて。素の JS でビルド不要。`/api/programs` を2秒ごとにポーリングする。
+- `src/noct_launch/manager.py`: 中核。プログラム定義の保存・読み込み、プロセスの起動・停止、CPU・メモリの計測、ログ末尾の読み出し。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中のプログラムを2秒ごとに計測する。
+- `src/noct_launch/jobobject.py`: ctypes による Job Object(`KILL_ON_JOB_CLOSE`)。ランチャーが強制終了されても、配下のプログラムが道連れで終了する。
+- `src/noct_launch/app.py`: FastAPI の薄い層と、Host / Origin をチェックするミドルウェア。
+- `src/noct_launch/tray.py`: タスクトレイ常駐版(`noct-launch-tray`、gui-scripts なのでコンソールなしで起動する。`--port N` のみ)。uvicorn をスレッドで動かし、メインスレッドは pystray。ミューテックスで二重起動を防ぐ。
+- `src/noct_launch/static/index.html`: UI のすべて。素の JS でビルド不要。`/api/programs` を2秒ごとにポーリングする。
 
 ## テストの書き方
 
