@@ -84,8 +84,8 @@ Windows 専用のランチャー。常駐 CLI プログラムに加えて、仮�
   - 停止は `Stop-VM` を `-Force` なしで実行する(ゲストの統合サービスによる穏やかな停止。止まりきるまで戻らない)。ゲストの sudo にパスワードが要る環境でも使える。再起動は停止 → 起動になり、UAC の確認が2回出る。
   - 昇格した ps1 のウィンドウは表示したままにし、出力はログに取り込まない。
   - ssh のオプションに `StrictHostKeyChecking=no` を入れない。ホスト鍵は事前に known_hosts へ登録しておく。
-- **Docker Desktop の docker**: Windows 側の `docker` を直接呼ぶ。WSL 用との違いは、`wsl -d ... -e` がないことと、`status` の判定を `sh` でなく PowerShell で行うこと。
-- **WSL docker**: `wsl -d <ディストロ> -e docker ...`。`-e` でシェルを通さずに実行する。汎用の WSL テンプレートで、Docker Desktop の docker は使わない。
+- **Docker Desktop**: Windows 側の `docker` を直接呼ぶ。WSL 用との違いは、`wsl -d ... -e` がないことと、`status` の判定を `sh` でなく PowerShell で行うこと。
+- **任意の WSL ディストロ上の Docker**: `wsl -d <ディストロ> -e docker ...`。`-e` でシェルを通さずに実行する。汎用の WSL テンプレートで、Docker Desktop は使わない。
 
 **Hyper-V Administrators グループへの所属を前提にしない**。管理者とほぼ同じ権限を UAC なしで常に持つことになるため。毎回 UAC で昇格する。
 

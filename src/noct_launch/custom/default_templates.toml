@@ -29,7 +29,7 @@ label = "Docker Desktop"
 
 [[template]]
 id = "docker-on-any-wsl"
-label = "任意の WSL ディストロ上の docker コンテナ"
+label = "任意の WSL ディストロ上の Docker"
 
   [[template.placeholder]]
   name = "distro"

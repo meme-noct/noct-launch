@@ -19,8 +19,8 @@
 
 | テンプレート | 入力する値 | 内容 |
 |---|---|---|
-| Docker Desktop の docker | コンテナ名 | Windows 側の `docker`(Docker Desktop)を直接実行する。状態は PowerShell で判定する。ターミナルは `docker exec -it <コンテナ> sh` |
-| 任意の WSL ディストロ上の docker | ディストロ名、コンテナ名 | `wsl -d <ディストロ> -e docker ...`。ターミナルは `docker exec -it <コンテナ> sh` |
+| Docker Desktop | コンテナ名 | Windows 側の `docker`(Docker Desktop)を直接実行する。状態は PowerShell で判定する。ターミナルは `docker exec -it <コンテナ> sh` |
+| 任意の WSL ディストロ上の Docker | ディストロ名、コンテナ名 | `wsl -d <ディストロ> -e docker ...`。ターミナルは `docker exec -it <コンテナ> sh` |
 | Hyper-V | 起動用 ps1 のフルパス、VM 名、ssh の接続先 | 起動は ps1 を、停止は `Stop-VM -Name <VM名>` を、それぞれ UAC で昇格して実行し、終了コードを返す(再起動は未設定なので、停止 → 起動で UAC の確認が2回出る)。状態・統計・ターミナルは ssh(統計はゲスト内の `/proc` を読む。Linux ゲストの前提) |
 
 前提となる環境は、末尾の「テンプレートを使うための前提」を参照してください。
@@ -145,8 +145,8 @@ wsl -d Ubuntu -e sh -c "s=$(docker inspect -f '{{.State.Status}}' web) || exit 1
 
 - ランチャーは通常権限で動かしてください(管理者では動かしません)。
 - コマンドにパスワードや API キーなどの秘密情報を書かないでください。コマンドは `programs.json`、UI、ログの先頭行に **平文のまま** 残ります。
-- Docker Desktop の docker: Docker Desktop が起動していて、`docker` が PATH にあること。
-- 任意の WSL ディストロ上の docker: docker の入ったディストロがあること。
+- Docker Desktop: Docker Desktop が起動していて、`docker` が PATH にあること。
+- 任意の WSL ディストロ上の Docker: docker の入ったディストロがあること。
 - Hyper-V: ゲストに ssh の鍵認証で接続でき、ホスト鍵が known_hosts に登録済みであること。ゲストに Hyper-V の統合サービスが入っていること(下記)。
   - 推奨: 昇格して実行する ps1 は、管理者だけが書き込める場所(`C:\Program Files\` 以下など)に置くか、ACL で通常権限からの書き込みを禁止してください。通常権限で書き換えられると、特権昇格攻撃の踏み台になります。
   - 昇格した ps1 が出力をファイルに書き出す場合は、書き出し先も通常権限で書き込めない場所にしてください。通常権限で書き込めるフォルダだと、シンボリックリンクを仕込まれ、昇格したプロセスに任意のファイルを上書きされる危険性があります。
