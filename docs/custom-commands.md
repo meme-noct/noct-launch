@@ -15,12 +15,13 @@
 ## テンプレート
 
 追加・編集画面で選ぶと、各欄にテンプレートの設定がコピーされます。どのテンプレートを使ったかは保存しません。
-テンプレートは `data/custom-templates.toml` で変更・追加できます(詳細は [custom-templates.md](custom-templates.md))。以下は既定の2つです。
+テンプレートは `data/custom-templates.toml` で変更・追加できます(詳細は [custom-templates.md](custom-templates.md))。以下は既定の3つです。
 
 | テンプレート | 入力する値 | 内容 |
 |---|---|---|
-| Hyper-V | 起動用 ps1 のフルパス、VM 名、ssh の接続先 | 起動は ps1 を、停止は `Stop-VM -Name <VM名>` を、それぞれ UAC で昇格して実行し、終了コードを返す(再起動は空なので、停止 → 起動で UAC の確認が2回出る)。状態・統計・ターミナルは ssh(統計はゲスト内の `/proc` を読む。Linux ゲストが前提) |
-| WSL 上の docker | ディストロ名、コンテナ名 | `wsl -d <ディストロ> -e docker ...`(start / stop / restart / inspect / stats / logs)。ターミナルは `docker exec -it <コンテナ> sh` |
+| Docker Desktop の docker | コンテナ名 | Windows 側の `docker`(Docker Desktop)を直接実行する。状態は PowerShell で判定する。ターミナルは `docker exec -it <コンテナ> sh` |
+| 任意の WSL ディストロ上の docker | ディストロ名、コンテナ名 | `wsl -d <ディストロ> -e docker ...`。ターミナルは `docker exec -it <コンテナ> sh` |
+| Hyper-V | 起動用 ps1 のフルパス、VM 名、ssh の接続先 | 起動は ps1 を、停止は `Stop-VM -Name <VM名>` を、それぞれ UAC で昇格して実行し、終了コードを返す(再起動は未設定なので、停止 → 起動で UAC の確認が2回出る)。状態・統計・ターミナルは ssh(統計はゲスト内の `/proc` を読む。Linux ゲストの前提) |
 
 前提となる環境は、末尾の「テンプレートを使うための前提」を参照してください。
 
@@ -141,15 +142,16 @@ wsl -d Ubuntu -e sh -c "s=$(docker inspect -f '{{.State.Status}}' web) || exit 1
 ### テンプレートを使うための前提
 
 - ランチャーは通常権限で動かしてください(管理者では動かしません)。
+- コマンドにパスワードや API キーなどの秘密情報を書かないでください。コマンドは `programs.json`、UI、ログの先頭行に **平文のまま** 残ります。
+- Docker Desktop の docker: Docker Desktop が起動していて、`docker` が PATH にあること。
+- 任意の WSL ディストロ上の docker: docker の入ったディストロがあること。
 - Hyper-V: ゲストに ssh の鍵認証で接続でき、ホスト鍵が known_hosts に登録済みであること。ゲストに Hyper-V の統合サービスが入っていること(下記)。
-- 昇格して実行する ps1 は、管理者だけが書き込める場所(`C:\Program Files\` 以下など)に置くか、ACL で通常権限からの書き込みを禁止してください。通常権限で書き換えられると、中身を差し替えられ、UAC で承認したときに管理者権限で実行されてしまいます。
-- 昇格した ps1 が出力をファイルに書き出す場合は、書き出し先も通常権限で書き込めない場所にしてください。通常権限で書き込めるフォルダだと、シンボリックリンクを仕込まれ、昇格したプロセスに任意のファイルを上書きさせられます。
-- WSL docker: docker の入ったディストロがあること。Docker Desktop の docker にはまだ既定のテンプレートがありません。
-- コマンドにパスワードや API キーなどの秘密情報を書かないでください。コマンドは `programs.json`、UI、ログの先頭行に平文のまま残ります。
+  - 推奨: 昇格して実行する ps1 は、管理者だけが書き込める場所(`C:\Program Files\` 以下など)に置くか、ACL で通常権限からの書き込みを禁止してください。通常権限で書き換えられると、特権昇格攻撃の踏み台になります。
+  - 昇格した ps1 が出力をファイルに書き出す場合は、書き出し先も通常権限で書き込めない場所にしてください。通常権限で書き込めるフォルダだと、シンボリックリンクを仕込まれ、昇格したプロセスに任意のファイルを上書きされる危険性があります。
 
 ### Hyper-V テンプレートの注意
 
 - `Stop-VM` は `-Force` なしで実行するので、ゲストへの穏やかなシャットダウンになります。ゲストに Hyper-V の統合サービス(Linux では hv_utils や `hyperv-daemons` など)が必要です。入っていない場合は失敗します。電源を落とす動作でよければ、停止コマンドに `-TurnOff` を足してください。
-- `Stop-VM` は止まりきるまで戻りません。時間がかかる場合は、`settings.toml` の `op_timeout` を長くしてください([docs/settings.md](settings.md))。
+- `Stop-VM` は完全に停止するまで結果を返しません。時間がかかる場合は、`settings.toml` の `op_timeout` を長くしてください([docs/settings.md](settings.md))。
 - 昇格して実行する内容は `programs.json` の文字列そのものです。UAC のダイアログには「Windows PowerShell」としか出ないので、起動の ps1 のパスと同様に、`programs.json` を書き換えられない状態を保ってください。
 - VM 名には、引用符・バッククォート・`$`・バックスラッシュ・連続した空白を使えません。

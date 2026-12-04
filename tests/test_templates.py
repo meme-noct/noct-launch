@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from noct_launch.app import TOKEN, app
 from noct_launch.custom import Settings, ensure_settings_file, load_settings
-from noct_launch.templates import DEFAULT_FILE, USE_RE, ensure_user_file, load_templates
+from noct_launch.templates import USE_RE, ensure_user_file, load_templates
 
 MINIMAL = """
 [[template]]
@@ -24,17 +24,21 @@ label = "自作"
 """
 
 
+# 同梱の既定テンプレートの id と、UI に出る順序
+DEFAULT_IDS = ["docker-desktop", "docker-on-any-wsl", "hyperv"]
+
+
 def _by_id(templates):
     return {t["id"]: t for t in templates}
 
 
 def test_default_templates_are_valid():
-    """同梱の既定テンプレートが警告なしで読め、hyperv と docker が揃っていること。
+    """同梱の既定テンプレートが警告なしで読め、同梱の3つ(docker-desktop・docker-on-any-wsl・hyperv)が、この順で揃っていること。
     既定ファイルを壊したまま出荷し、UI のテンプレートが空になる事故を防ぐ。
     """
     templates, warnings = load_templates(Path("does-not-exist.toml"))
     assert warnings == []
-    assert list(_by_id(templates)) == ["hyperv", "docker"]
+    assert list(_by_id(templates)) == DEFAULT_IDS
 
 
 def test_default_placeholders_match_commands():
@@ -51,9 +55,22 @@ def test_docker_keeps_go_template_braces():
     """docker の {{.State.Status}} のような他の記法は placeholder として扱われず、
     そのまま残ること(宣言していないので警告も出ない)。
     """
-    docker = _by_id(load_templates(Path("none.toml"))[0])["docker"]
+    docker = _by_id(load_templates(Path("none.toml"))[0])["docker-on-any-wsl"]
     assert "{{.State.Status}}" in docker["commands"]["status"]
     assert not USE_RE.search("{{.State.Status}}")
+
+
+def test_docker_desktop_runs_without_wsl_or_sh():
+    """docker-desktop テンプレートが wsl も sh も使わないこと。Windows 側の docker.exe
+    を直接呼ぶ前提のテンプレートに、WSL 用のコマンドが紛れ込んで動かなくなる事故を防ぐ。
+    入力欄はコンテナ名だけ(ディストロ名は不要)。
+    """
+    t = _by_id(load_templates(Path("none.toml"))[0])["docker-desktop"]
+    assert [p["name"] for p in t["placeholders"]] == ["container"]
+    for key, cmd in t["commands"].items():
+        assert "wsl" not in cmd.replace("{{container}}", ""), key
+        assert " sh -c" not in cmd, key
+    assert "{{.State.Status}}" in t["commands"]["status"]
 
 
 def test_default_patterns_work_as_regex():
@@ -82,7 +99,7 @@ def test_user_file_overrides_and_adds(tmp_path):
         MINIMAL
         + """
 [[template]]
-id = "docker"
+id = "docker-on-any-wsl"
 label = "上書き"
   [template.commands]
   start = 'mine'
@@ -91,8 +108,8 @@ label = "上書き"
     )
     templates, warnings = load_templates(f)
     assert warnings == []
-    assert [t["id"] for t in templates] == ["hyperv", "docker", "mine"]
-    docker = _by_id(templates)["docker"]
+    assert [t["id"] for t in templates] == [*DEFAULT_IDS, "mine"]
+    docker = _by_id(templates)["docker-on-any-wsl"]
     assert docker["label"] == "上書き" and docker["placeholders"] == []
     assert docker["commands"]["start"] == "mine" and docker["commands"]["stop"] == ""
 
@@ -105,7 +122,7 @@ def test_broken_user_file_keeps_defaults(tmp_path, caplog):
     f.write_text("[[template\nid=", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
         templates, warnings = load_templates(f)
-    assert [t["id"] for t in templates] == ["hyperv", "docker"]
+    assert [t["id"] for t in templates] == DEFAULT_IDS
     assert len(warnings) == 1 and "c.toml" in warnings[0]
     assert "c.toml" in caplog.text
 
@@ -170,7 +187,7 @@ id = "typo"
     )
     templates, warnings = load_templates(f)
     ids = [t["id"] for t in templates]
-    assert ids == ["hyperv", "docker", "mine", "typo"]
+    assert ids == [*DEFAULT_IDS, "mine", "typo"]
     joined = "\n".join(warnings)
     assert "id がない" in joined and "empty" in joined
     assert "bad name" in joined and "{{b}}" in joined and "bogus" in joined
@@ -190,10 +207,10 @@ def test_api_templates_rereads_file_each_time(client, tmp_path):
     (テンプレートを試行錯誤しながら書けるように)。
     """
     r = client.get("/api/templates").json()
-    assert [t["id"] for t in r["templates"]] == ["hyperv", "docker"]
+    assert [t["id"] for t in r["templates"]] == DEFAULT_IDS
     (tmp_path / "custom-templates.toml").write_text(MINIMAL, encoding="utf-8")
     r = client.get("/api/templates").json()
-    assert [t["id"] for t in r["templates"]] == ["hyperv", "docker", "mine"]
+    assert [t["id"] for t in r["templates"]] == [*DEFAULT_IDS, "mine"]
     assert r["warnings"] == []
 
 

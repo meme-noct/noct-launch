@@ -7,6 +7,27 @@
 
 
 [[template]]
+id = "docker-desktop"
+label = "Docker Desktop"
+
+  [[template.placeholder]]
+  name = "container"
+  label = "コンテナ名"
+  pattern = '^[A-Za-z0-9_.-]+$'
+  error = "コンテナ名は英数字と _ . - だけにしてください"
+
+  [template.commands]
+  start = 'docker start {{container}}'
+  stop = 'docker stop {{container}}'
+  restart = 'docker restart {{container}}'
+  # 状態名(running / exited など)を出し、running でなければ 1 で終わる。Windows には sh がないので
+  # PowerShell で判定する(docker inspect が失敗したとき、$LASTEXITCODE が 0 以外になる)
+  status = '''powershell -NoProfile -Command "$s = docker inspect -f '{{.State.Status}}' {{container}}; if ($LASTEXITCODE -ne 0) { exit 1 }; $s; exit [int]($s -ne 'running')"'''
+  stats = '''docker stats --no-stream --format "{\"cpu\":\"{{.CPUPerc}}\",\"mem\":\"{{.MemUsage}}\"}" {{container}}'''
+  terminal = 'wt docker exec -it {{container}} sh'
+  log = 'docker logs --tail 200 {{container}}'
+
+[[template]]
 id = "docker-on-any-wsl"
 label = "任意の WSL ディストロ上の docker コンテナ"
 
