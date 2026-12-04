@@ -53,9 +53,6 @@
   <label>名前</label><input name="name" required>
   <label>コマンド(そのまま実行されます。実行ファイルのパスに空白があれば "C:\Program Files\App\app.exe" --flag のように、パス部分を " で囲む)</label><input name="command" required>
   <label>URL(任意。入力すると一覧に新しいタブで開くボタンが出ます)</label><input name="url" type="url" placeholder="http://127.0.0.1:8000/">
-  <label>環境変数(1行1つ KEY=VALUE)</label><textarea name="env" rows="3"></textarea>
-  <label>作業ディレクトリ(空ならコマンドの親フォルダ。フルパスでなければ起動元)</label><input name="cwd">
-  <label>停止待ち秒数(これを超えたら強制終了)</label><input name="stop_timeout" type="number" min="0" max="60" step="0.5" value="30">
   <div class="row"><button type="button" id="edit-cancel">キャンセル</button><button value="ok">保存</button></div>
 </form></dialog>
 
@@ -152,9 +149,7 @@ function openEdit(p) {
   editingId = p?.id ?? null;
   $('#edit-title').textContent = p ? '編集' : '追加';
   const f = $('#form');
-  f.name.value = p?.name ?? ''; f.command.value = p?.command ?? ''; f.cwd.value = p?.cwd ?? ''; f.url.value = p?.url ?? '';
-  f.env.value = Object.entries(p?.env ?? {}).map(([k,v]) => `${k}=${v}`).join('\n');
-  f.stop_timeout.value = p?.stop_timeout ?? 30;
+  f.name.value = p?.name ?? ''; f.command.value = p?.command ?? ''; f.url.value = p?.url ?? '';
   $('#edit').showModal();
 }
 
@@ -163,9 +158,8 @@ $('#edit-cancel').onclick = () => $('#edit').close('cancel');
 $('#log-close').onclick = () => { logId = null; $('#log').close(); };
 $('#form').addEventListener('submit', async ev => {
   if (ev.submitter?.value !== 'ok') return;
-  const f = ev.target, env = {};
-  f.env.value.split('\n').map(l => l.trim()).filter(Boolean).forEach(l => { const i = l.indexOf('='); if (i > 0) env[l.slice(0,i).trim()] = l.slice(i+1); });
-  const body = { name: f.name.value, command: f.command.value, cwd: f.cwd.value, url: f.url.value, env, stop_timeout: +f.stop_timeout.value };
+  const f = ev.target;
+  const body = { name: f.name.value, command: f.command.value, url: f.url.value };
   try { await (editingId ? api('PUT', `/api/programs/${editingId}`, body) : api('POST', '/api/programs', body)); }
   catch (e) { $('#err').textContent = e.message; }
   refresh();

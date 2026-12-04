@@ -16,7 +16,7 @@ def test_crud_persists(tmp_path):
     ランチャーを起動し直しても反映されていること。
     """
     m = Manager(tmp_path)
-    p = m.create(prog(SLEEPER, name="a", env={"K": "V"}))
+    p = m.create(prog(SLEEPER, name="a"))
     m.update(p.id, prog(SLEEPER, name="b"))
     assert [x.name for x in Manager(tmp_path).list()] == ["b"]
 
@@ -125,7 +125,7 @@ def test_load_repairs_bad_order(tmp_path, orders, expected):
 
 def test_start_stop(mgr):
     """起動・停止で状態とプロセスの実体が一致し、実行中の二重起動を拒否すること。"""
-    p = mgr.create(prog(SLEEPER, stop_timeout=0.5))
+    p = mgr.create(prog(SLEEPER))
     assert mgr.status(p.id)["state"] == "stopped"
     mgr.start(p.id)
     st = mgr.status(p.id)
@@ -140,7 +140,7 @@ def test_start_stop(mgr):
 
 def test_stop_kills_whole_tree(mgr):
     """停止したときに孫プロセスが取り残されないこと。"""
-    p = mgr.create(prog(TREE, stop_timeout=0.5))
+    p = mgr.create(prog(TREE))
     mgr.start(p.id)
     wait_until(lambda: "hello" in mgr.read_log(p.id))
     root = psutil.Process(mgr.status(p.id)["pid"])
@@ -155,7 +155,7 @@ def test_stop_kills_whole_tree(mgr):
 
 def test_restart_gives_new_process(mgr):
     """再起動で古いプロセスが終了し、新しいプロセスに入れ替わること。"""
-    p = mgr.create(prog(SLEEPER, stop_timeout=0.5))
+    p = mgr.create(prog(SLEEPER))
     mgr.start(p.id)
     old = mgr.status(p.id)["pid"]
     mgr.restart(p.id)
@@ -175,10 +175,10 @@ def test_exit_states(mgr, cmd, state, code):
     assert st == {"state": state, "exit_code": code}
 
 
-def test_log_captures_output_and_env(mgr):
-    """子の出力と起動マーカーがログに残り、設定した環境変数が子に渡ること。"""
-    cmd = EXIT0.replace("print('bye')", "import os; print('v=' + os.environ['NL_X'])")
-    p = mgr.create(prog(cmd, env={"NL_X": "42"}))
+def test_log_captures_output(mgr):
+    """子の出力と起動マーカーがログに残ること。"""
+    cmd = EXIT0.replace("print('bye')", "print('v=42')")
+    p = mgr.create(prog(cmd))
     mgr.start(p.id)
     wait_until(lambda: "v=42" in mgr.read_log(p.id))
     assert "===== start" in mgr.read_log(p.id)
@@ -223,25 +223,20 @@ def test_clean_env_outside_venv_is_unchanged(own_venv, monkeypatch):
     assert clean_env() == dict(os.environ)
 
 
-@pytest.mark.parametrize("override", [None, "explicit"])
-def test_started_program_env_has_no_own_venv(mgr, own_venv, override):
-    """起動する子にも venv の除去が適用され、
-    かつプログラム設定の env が優先されること。
-    """
+def test_started_program_env_has_no_own_venv(mgr, own_venv):
+    """起動する子にも、ランチャーの venv の除去が適用されること。"""
     other = own_venv[2]
     code = (
         "import os; print('venv=' + os.environ.get('VIRTUAL_ENV', 'none')); "
         "print('path=' + os.environ['PATH'])"
     )
     cmd = f'{PY} -c "{code}"'
-    # プログラム設定の env で指定した VIRTUAL_ENV は、そのまま渡る
-    env = {"VIRTUAL_ENV": override} if override else {}
-    p = mgr.create(prog(cmd, env=env))
+    p = mgr.create(prog(cmd))
     mgr.start(p.id)
     # 起動行にもコマンド文字列が出るので、行全体の一致で子の出力を待つ
     # (PATH が無関係なパスだけになっていること)
     wait_until(lambda: f"path={other}" in mgr.read_log(p.id).splitlines())
-    assert f"venv={override or 'none'}" in mgr.read_log(p.id).splitlines()
+    assert "venv=none" in mgr.read_log(p.id).splitlines()
 
 
 @pytest.mark.parametrize("wt", ["wt.exe", None])
@@ -254,7 +249,7 @@ def test_open_terminal_env_has_no_own_venv(mgr, own_venv, monkeypatch, tmp_path,
     monkeypatch.setattr(manager.subprocess, "Popen", lambda *a, **kw: calls.append(kw))
     monkeypatch.setattr(manager.foreground, "snapshot", lambda *a: set())
     monkeypatch.setattr(manager.foreground, "front_new_window", lambda *a, **kw: None)
-    p = mgr.create(prog(EXIT0, cwd=str(tmp_path)))
+    p = mgr.create(prog(f"{PY} -c pass"))
     mgr.open_terminal(p.id)
     assert "VIRTUAL_ENV" not in calls[0]["env"]
     assert calls[0]["env"]["PATH"] == own_venv[2]
@@ -262,7 +257,7 @@ def test_open_terminal_env_has_no_own_venv(mgr, own_venv, monkeypatch, tmp_path,
 
 def test_sampling(mgr):
     """UI に表示するプロセス数・CPU・メモリと履歴が記録されること。"""
-    p = mgr.create(prog(SLEEPER, stop_timeout=0.5))
+    p = mgr.create(prog(SLEEPER))
     mgr.start(p.id)
     run = mgr._runs[p.id]
     mgr._sample_one(run)
@@ -275,35 +270,27 @@ def test_sampling(mgr):
 
 def test_delete_stops_running(mgr):
     """実行中のアプリを削除しても、管理できないプロセスが残らないこと。"""
-    p = mgr.create(prog(SLEEPER, stop_timeout=0.5))
+    p = mgr.create(prog(SLEEPER))
     mgr.start(p.id)
     pid = mgr.status(p.id)["pid"]
     mgr.delete(p.id)
     assert not psutil.pid_exists(pid)
 
 
-def _cwd_of_started(mgr, command, **kw):
+def _cwd_of_started(mgr, command):
     cmd = f"{PY} -c \"import os; print('cwd=' + os.getcwd())\""
-    p = mgr.create(prog(command or cmd, **kw))
+    p = mgr.create(prog(command or cmd))
     mgr.start(p.id)
     wait_until(lambda: mgr.status(p.id)["state"] != "running")
     return mgr.read_log(p.id)
 
 
 def test_cwd_defaults_to_command_parent(mgr):
-    """作業フォルダ未設定でも、
+    """作業フォルダが常にコマンドの親フォルダになり、
     実行ファイルの場所を基準に相対パスを解決するプログラムが動くこと。
     """
     log = _cwd_of_started(mgr, None)
     assert f"cwd={Path(sys.executable).parent}" in log
-
-
-def test_explicit_cwd_wins(mgr, tmp_path):
-    """利用者が指定した作業フォルダが、既定値より優先されること。"""
-    d = tmp_path / "w"
-    d.mkdir()
-    log = _cwd_of_started(mgr, None, cwd=str(d))
-    assert f"cwd={d}" in log
 
 
 def test_default_cwd_helper(tmp_path):

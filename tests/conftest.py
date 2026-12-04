@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from noct_launch import manager
 from noct_launch.manager import Manager, ProgramIn
 
 PY = f'"{sys.executable}"'
@@ -16,6 +17,14 @@ TREE = (
 )
 EXIT0 = f"{PY} -c \"print('bye')\""
 EXIT3 = f'{PY} -c "import sys; sys.exit(3)"'
+
+
+@pytest.fixture(autouse=True)
+def _short_stop_timeout(monkeypatch):
+    """停止待ちの30秒を縮める。SLEEPER などは CTRL_BREAK で止まらず、
+    毎回の停止テストが 30 秒待たされてテスト全体が極端に遅くなるのを防ぐ。
+    """
+    monkeypatch.setattr(manager, "STOP_TIMEOUT", 0.5)
 
 
 def prog(command: str, **kw) -> ProgramIn:

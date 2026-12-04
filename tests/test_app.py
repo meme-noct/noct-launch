@@ -116,9 +116,7 @@ def test_lifecycle_via_api(client):
     """UI が使う一連の操作が API 経由でつながって動き、
     状態に応じたステータスコードを返すこと。
     """
-    p = client.post(
-        "/api/programs", json={"name": "s", "command": SLEEPER, "stop_timeout": 0.5}
-    ).json()
+    p = client.post("/api/programs", json={"name": "s", "command": SLEEPER}).json()
     assert p["state"] == "stopped"
 
     assert client.post(f"/api/programs/{p['id']}/start").json()["state"] == "running"

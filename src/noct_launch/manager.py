@@ -42,6 +42,7 @@ _TERMINAL_CLASSES = {"CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass"}
 HISTORY_LEN = 60  # samples kept per program
 SAMPLE_INTERVAL = 2.0  # seconds
 NCPU = psutil.cpu_count() or 1
+STOP_TIMEOUT = 30.0  # 穏やかな停止(CTRL_BREAK)を待つ秒数。超えたら強制終了
 
 
 # ターミナル用のエスケープシーケンス(色指定などの CSI と、タイトル設定などの OSC)。
@@ -108,9 +109,6 @@ def clean_env() -> dict[str, str]:
 class ProgramIn(BaseModel):
     name: str = Field(min_length=1)
     command: str = Field(min_length=1)
-    cwd: str = ""
-    env: dict[str, str] = {}
-    stop_timeout: float = Field(default=30.0, ge=0, le=60)
     # UI から別タブで開くリンク先。空なら無し。javascript: 等を防ぐため http(s) のみ許可
     url: str = ""
 
@@ -301,12 +299,10 @@ class Manager:
             # PYTHONIOENCODING は、パイプ接続の stdout/stderr がロケール(CP932)になり、
             # 絵文字などで UnicodeEncodeError(logging の --- Logging error ---)に
             # なるのを防ぐ。ログは UTF-8 優先で読むのでそのまま表示できる。
-            # prog.env で上書きできる。
             env = {
                 **clean_env(),
                 "PYTHONUNBUFFERED": "1",
                 "PYTHONIOENCODING": "utf-8",
-                **prog.env,
             }
             # CTRL_BREAK_EVENT で穏やかに止めるため、独立したプロセスグループにする
             flags = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -320,7 +316,7 @@ class Manager:
             # 従い、シェルは使わない)
             proc = subprocess.Popen(
                 prog.command,
-                cwd=prog.cwd or default_cwd(prog.command),
+                cwd=default_cwd(prog.command),
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -336,10 +332,8 @@ class Manager:
     def stop(self, pid: str) -> None:
         with self._lock:
             run = self._runs.get(pid)
-            prog = self._programs.get(pid)
         if not run:
             return
-        timeout = prog.stop_timeout if prog else 30.0
         run.stopping = True
         # シグナルを送る「前」にツリー全体を記録しておく。送った後だと親が先に終了し、
         # 孤児になった孫プロセスを children() で辿れず取りこぼす。
@@ -352,7 +346,7 @@ class Manager:
             except Exception:  # noqa: S110, BLE001 送れなくても後段の wait/kill で止まる
                 pass
             try:
-                run.proc.wait(timeout=timeout)
+                run.proc.wait(timeout=STOP_TIMEOUT)
             except subprocess.TimeoutExpired:
                 pass
         # 残っているもの(孤児になった孫を含む)は強制終了する
@@ -438,11 +432,13 @@ class Manager:
                 self._sample_one(r)
 
     def _workdir(self, pid: str) -> str:
-        """起動時と同じ作業フォルダ(未設定ならコマンドの親フォルダ)。無ければ RuntimeError。"""
+        """起動時と同じ作業フォルダ(コマンドの親フォルダ)。無ければ RuntimeError。"""
         prog = self.get(pid)
-        d = prog.cwd or default_cwd(prog.command)
+        d = default_cwd(prog.command)
         if not d:
-            raise RuntimeError("作業フォルダが未設定です")
+            raise RuntimeError(
+                "作業フォルダを特定できません(コマンドがフルパスではありません)"
+            )
         if not os.path.isdir(d):
             raise RuntimeError(f"作業フォルダが存在しません: {d}")
         return d
