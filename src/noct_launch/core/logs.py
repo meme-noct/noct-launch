@@ -6,7 +6,10 @@ import ctypes
 import os
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 # ログの保存日数(これより古いログは削除する)
 LOG_RETENTION_DAYS = 14
@@ -35,6 +38,12 @@ def decode_output(data: bytes) -> str:
     return _ANSI_RE.sub("", text)
 
 
+def write_marker(log: BinaryIO, text: str) -> None:
+    """ランチャー自身が書く行(子の出力と区別できるよう ===== を付ける)を追記する。"""
+    log.write(f"===== {text}\n".encode())
+    log.flush()
+
+
 class LogStore:
     """logs/ 以下の、項目ごとのログファイル。"""
 
@@ -49,6 +58,21 @@ class LogStore:
         られるように)ため、実行中にファイルを切り替えることはできない。
         """
         return self.dir / f"{pid}.{stamp or time.strftime('%Y-%m-%d_%H%M%S')}.log"
+
+    @contextmanager
+    def open_run(
+        self, pid: str, name: str, command: str, when: float | None = None
+    ) -> Iterator[BinaryIO]:
+        """新しいログファイルを開き、見出し行(操作名・日時・コマンド)を書いて渡す。
+
+        name は "start" などの操作名、when はその日時(省略時は現在)。
+        渡したファイルは、子の stdout / stderr にそのまま渡せる。
+        """
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(when))
+        with open(self.path(pid), "ab") as log:
+            log.write(b"\n")
+            write_marker(log, f"{name} {stamp}: {command}")
+            yield log
 
     def files(self, pid: str) -> list[Path]:
         """古い順のログファイル一覧。日付なしの旧形式(<id>.log)は最も古い扱い。

@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import logging
 import math
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+
+from .files import TOML_ERRORS, read_toml, write_if_missing
 
 log = logging.getLogger(__name__)
 
@@ -62,13 +63,7 @@ def ensure_settings_file(path: Path) -> None:
 
     あるファイル(空でも)には触れない。作れなくても起動は止めない。
     """
-    try:
-        with path.open("x", encoding="utf-8", newline="\n") as f:
-            f.write(settings_template())
-    except FileExistsError:
-        pass
-    except OSError as e:
-        log.warning("%s を作れませんでした(なくても動きます): %s", path, e)
+    write_if_missing(path, settings_template())
 
 
 def load_settings(path: Path) -> Settings:
@@ -79,15 +74,13 @@ def load_settings(path: Path) -> Settings:
     """
     defaults = Settings()
     try:
-        raw = path.read_bytes()
+        data = read_toml(path)
     except FileNotFoundError:
         return defaults
     except OSError as e:
         log.warning("%s を読めないため、既定の設定を使います: %s", path, e)
         return defaults
-    try:
-        data = tomllib.loads(raw.decode("utf-8-sig"))  # BOM を付けるエディタもあるので
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+    except TOML_ERRORS as e:
         log.warning("%s を解釈できないため、既定の設定を使います: %s", path, e)
         return defaults
 

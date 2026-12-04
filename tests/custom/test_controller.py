@@ -5,11 +5,17 @@ from dataclasses import replace
 
 import psutil
 import pytest
-from helpers import PY, STATS_OK, custom_prog, pyc, wait_idle, wait_until
+from helpers import (
+    STATS_OK,
+    custom_prog,
+    pyc,
+    wait_idle,
+    wait_not_busy,
+    wait_until,
+)
 
 from noct_launch.core import manager
 from noct_launch.core.manager import Manager
-from noct_launch.core.models import Commands, ProgramIn
 
 
 def test_status_follows_exit_code(mgr, env):
@@ -92,8 +98,7 @@ def test_keeps_starting_until_status_is_running(mgr, env):
     _, cmds = env
     p = mgr.create(custom_prog(cmds, start=pyc("pass")))  # フラグを作らない
     mgr.start(p.id)
-    wait_until(lambda: not mgr.status(p.id)["busy"])
-    assert mgr.status(p.id)["state"] == "starting"
+    assert wait_not_busy(mgr, p.id)["state"] == "starting"
     time.sleep(1.1)
     assert mgr.status(p.id)["state"] == "stopped"  # 上限を過ぎたら取得した状態
 
@@ -351,14 +356,8 @@ def test_restart_availability(mgr, start, stop, restart, ok):
     """再起動できるのは、再起動コマンドがあるか、起動と停止の両方があるときだけであること
     (片方だけでは「停止 → 起動」を組めない)。
     """
-    p = mgr.create(
-        ProgramIn(
-            id="r",
-            name="r",
-            kind="custom",
-            commands=Commands(start=start, stop=stop, restart=restart, terminal="t"),
-        )
-    )
+    cmds = {"start": start, "stop": stop, "restart": restart, "terminal": "t"}
+    p = mgr.create(custom_prog(cmds, id="r"))
     if ok:
         mgr.restart(p.id)
         wait_idle(mgr, p.id)
@@ -378,7 +377,7 @@ def test_no_status_command_hides_badge_state(mgr, env):
     assert mgr.status(p.id)["state"] == "none"
     mgr.start(p.id)
     assert mgr.status(p.id)["state"] == "starting"
-    st = wait_until(lambda: (s := mgr.status(p.id))["busy"] is False and s)
+    st = wait_not_busy(mgr, p.id)
     assert st["state"] == "none" and not st["error"] and st["detail"] == ""
 
 
@@ -400,11 +399,7 @@ def test_monitor_without_status_is_manual(mgr, env):
     """状態コマンドがなく統計コマンドだけの項目(監視だけの用途)でも、
     手でチェックを入れれば統計が表示されること。
     """
-    p = mgr.create(
-        ProgramIn(
-            id="m", name="m", kind="custom", commands=Commands(stats=pyc(STATS_OK))
-        )
-    )
+    p = mgr.create(custom_prog({"stats": pyc(STATS_OK)}, id="m"))
     assert mgr.status(p.id)["state"] == "none"
     mgr.set_monitor(p.id, True)
     st = wait_until(lambda: (s := mgr.status(p.id)).get("cpu") is not None and s)
@@ -446,17 +441,9 @@ def test_op_timeout_kills_hung_operation(tmp_path):
         "[custom]\nop_timeout = 0.5\n", encoding="utf-8"
     )
     m = Manager(tmp_path)
-    hang = f'{PY} -c "import time; time.sleep(60)"'
-    ok = f'{PY} -c "pass"'
-    p = m.create(
-        ProgramIn(
-            id="vm",
-            name="vm",
-            kind="custom",
-            commands=Commands(start=hang, stop=ok, status=ok),
-        )
-    )
+    hang, ok = pyc("import time; time.sleep(60)"), pyc("pass")
+    p = m.create(custom_prog({"start": hang, "stop": ok, "status": ok}, id="vm"))
     m.start(p.id)
-    st = wait_until(lambda: (s := m.status(p.id))["busy"] is False and s, timeout=10)
+    st = wait_not_busy(m, p.id)
     assert "タイムアウト" in st["error"]
     assert "強制終了" in m.read_log(p.id)

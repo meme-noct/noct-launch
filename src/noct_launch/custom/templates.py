@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import logging
 import re
-import tomllib
 from pathlib import Path
 
+from ..core.files import TOML_ERRORS, read_toml, write_if_missing
 from ..core.models import COMMAND_KEYS
 
 DEFAULT_FILE = Path(__file__).parent / "default_templates.toml"
@@ -40,11 +40,10 @@ log = logging.getLogger(__name__)
 def _read(path: Path, warnings: list[str]) -> list[object]:
     """TOML を読んで [[template]] の配列を返す。読めなければ警告して空。"""
     try:
-        # BOM を付けるエディタもあるので、BOM 付きも読む
-        data = tomllib.loads(path.read_bytes().decode("utf-8-sig"))
+        data = read_toml(path)
     except FileNotFoundError:
         return []
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+    except (OSError, *TOML_ERRORS) as e:
         warnings.append(f"{path.name} を読めないため無視します: {e}")
         return []
     for key in data.keys() - {"template"}:
@@ -186,13 +185,7 @@ def ensure_user_file(path: Path) -> None:
         ("# " + line if line.strip() else "#") + "\n"
         for line in DEFAULT_FILE.read_text(encoding="utf-8").splitlines()
     )
-    try:
-        with path.open("x", encoding="utf-8", newline="\n") as f:
-            f.write(_USER_HEADER + body)
-    except FileExistsError:
-        pass
-    except OSError as e:
-        log.warning("%s を作れませんでした(なくても動きます): %s", path, e)
+    write_if_missing(path, _USER_HEADER + body)
 
 
 def load_templates(user_file: Path) -> tuple[list[dict], list[str]]:

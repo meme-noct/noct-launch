@@ -28,6 +28,13 @@ async function refresh() {
   if (logId && $('#log').open) loadLog();
 }
 
+// 一覧からの操作(fn は API の呼び出し)を実行し、結果を #err に出して一覧を更新する
+async function act(fn) {
+  try { await fn(); $('#err').textContent = ''; }
+  catch (e) { $('#err').textContent = e.message; }
+  refresh();
+}
+
 let logText = null;
 async function loadLog() {
   const el = $('#logbody'), text = await api('GET', `/api/programs/${logId}/log`) || '(ログなし)';
@@ -128,32 +135,26 @@ $('#form').addEventListener('submit', async ev => {
 });
 
 // 統計のモニタのチェックボックス(カスタム型)
-$('#list').addEventListener('change', async ev => {
+$('#list').addEventListener('change', ev => {
   const box = ev.target.closest('input[data-a="monitor"]'); if (!box) return;
-  try { await api('PUT', `/api/programs/${box.closest('.card').dataset.id}/monitor`, { enabled: box.checked }); $('#err').textContent = ''; }
-  catch (e) { $('#err').textContent = e.message; }
-  refresh();
+  act(() => api('PUT', `/api/programs/${box.closest('.card').dataset.id}/monitor`, { enabled: box.checked }));
 });
 
-$('#list').addEventListener('click', async ev => {
+$('#list').addEventListener('click', ev => {
   const b = ev.target.closest('button[data-a]'); if (!b) return;
   const id = b.closest('.card').dataset.id, a = b.dataset.a, p = programs.find(x => x.id === id);
-  try {
-    if (a === 'edit') return openEdit(p);
-    if (a === 'log') { logId = id; logText = null; $('#log-title').textContent = p.name; $('#log').showModal(); return loadLog(); }
-    if (a === 'del') {
-      const note = p.kind === 'custom' ? '登録だけを消し、仮想環境は停止しません' : '実行中なら停止します';
-      if (!confirm(`「${p.name}」を削除しますか?(${note})`)) return;
-      await api('DELETE', `/api/programs/${id}`);
-    }
-    else if (a.startsWith('open-')) await api('POST', `/api/programs/${id}/${a}`);
-    else {
-      const label = { start: '起動', stop: '停止', restart: '再起動' }[a];
-      if (label && $('#confirm-ops').checked && !confirm(`「${p.name}」を${label}しますか?`)) return;
-      b.disabled = true; await api('POST', `/api/programs/${id}/${a}`); }
-    $('#err').textContent = '';
-  } catch (e) { $('#err').textContent = e.message; }
-  refresh();
+  if (a === 'edit') return openEdit(p);
+  if (a === 'log') { logId = id; logText = null; $('#log-title').textContent = p.name; $('#log').showModal(); return loadLog(); }
+  if (a === 'del') {
+    const note = p.kind === 'custom' ? '登録だけを消し、仮想環境は停止しません' : '実行中なら停止します';
+    if (!confirm(`「${p.name}」を削除しますか?(${note})`)) return;
+    return act(() => api('DELETE', `/api/programs/${id}`));
+  }
+  if (a.startsWith('open-')) return act(() => api('POST', `/api/programs/${id}/${a}`));
+  const label = { start: '起動', stop: '停止', restart: '再起動' }[a];
+  if (label && $('#confirm-ops').checked && !confirm(`「${p.name}」を${label}しますか?`)) return;
+  b.disabled = true;
+  act(() => api('POST', `/api/programs/${id}/${a}`));
 });
 
 // ---- ドラッグで並べ替え(つまみ「⠿」を掴んでカードの上半分/下半分に落とす) ----
@@ -178,16 +179,14 @@ $('#list').addEventListener('dragover', ev => {
   clearMarks(); document.querySelector(`.card[data-id="${dragId}"]`)?.classList.add('dragging');
   if (drop.id !== dragId) card.classList.add(drop.after ? 'drop-after' : 'drop-before');
 });
-$('#list').addEventListener('drop', async ev => {
+$('#list').addEventListener('drop', ev => {
   ev.preventDefault();
   const d = drop, from = dragId;
   dragId = null; drop = null; clearMarks();
   if (!d || d.id === from) return;
   const ids = moveId(programs.map(p => p.id), from, d.id, d.after);
   programs.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); render();  // 先に見た目を更新
-  try { await api('PUT', '/api/programs/order', { ids }); $('#err').textContent = ''; }
-  catch (e) { $('#err').textContent = e.message; }
-  refresh();
+  act(() => api('PUT', '/api/programs/order', { ids }));
 });
 $('#list').addEventListener('dragend', () => { dragId = null; drop = null; clearMarks(); });
 

@@ -75,6 +75,16 @@ def custom_prog(cmds: dict, id: str | None = None, **kw) -> ProgramIn:
     )
 
 
+def wait_not_busy(mgr, pid, timeout: float = 10.0):
+    """操作のコマンドが終わる(busy でなくなる)まで待ち、その時点の状態を返す。
+
+    wait_idle と違い、「起動中」「停止中」の待ちは待たない。
+    """
+    return wait_until(
+        lambda: (s := mgr.status(pid))["busy"] is False and s, timeout=timeout
+    )
+
+
 def wait_idle(mgr, pid):
     """操作が終わり、「起動中」「停止中」の待ちも終わるまで待つ。"""
     return wait_until(

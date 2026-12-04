@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import secrets
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -166,15 +166,24 @@ def _view(pid: str) -> dict:
     return {**p.model_dump(), **manager.status(pid)}
 
 
-def _guard(fn, pid: str):
+@contextmanager
+def _http_errors():
+    """Manager の例外を HTTP のエラーにする。未知の id は 404、操作できない状態は 409。"""
     try:
-        fn(pid)
+        yield
     except KeyError:
         raise HTTPException(404, "unknown program")
     except RuntimeError as e:
         raise HTTPException(409, str(e))
-    except OSError as e:
-        raise HTTPException(400, f"failed to launch: {e}")
+
+
+def _guard(fn, pid: str):
+    """起動・停止などの操作を実行して、操作後の項目を返す。"""
+    with _http_errors():
+        try:
+            fn(pid)
+        except OSError as e:
+            raise HTTPException(400, f"failed to launch: {e}")
     return _view(pid)
 
 
@@ -212,10 +221,8 @@ def list_programs():
 
 @app.post("/api/programs", status_code=201)
 def create_program(body: ProgramIn):
-    try:
+    with _http_errors():  # id の重複は 409
         return _view(manager.create(body).id)
-    except RuntimeError as e:  # id の重複
-        raise HTTPException(409, str(e))
 
 
 class OrderIn(BaseModel):
@@ -231,21 +238,15 @@ def reorder_programs(body: OrderIn):
 
 @app.put("/api/programs/{pid}")
 def update_program(pid: str, body: ProgramIn):
-    try:
+    with _http_errors():
         p = manager.update(pid, body)
-    except KeyError:
-        raise HTTPException(404, "unknown program")
-    except RuntimeError as e:
-        raise HTTPException(409, str(e))
     return _view(p.id)  # id を変更した場合は新しい id
 
 
 @app.delete("/api/programs/{pid}", status_code=204)
 def delete_program(pid: str):
-    try:
+    with _http_errors():
         manager.delete(pid)
-    except KeyError:
-        raise HTTPException(404, "unknown program")
 
 
 @app.post("/api/programs/{pid}/start")
@@ -270,12 +271,8 @@ class MonitorIn(BaseModel):
 @app.put("/api/programs/{pid}/monitor")
 def set_monitor(pid: str, body: MonitorIn):
     """統計のモニタ(カスタム型)の有効・無効を切り替える。"""
-    try:
+    with _http_errors():
         manager.set_monitor(pid, body.enabled)
-    except KeyError:
-        raise HTTPException(404, "unknown program")
-    except RuntimeError as e:
-        raise HTTPException(409, str(e))
     return _view(pid)
 
 
@@ -291,7 +288,5 @@ def open_terminal(pid: str):
 
 @app.get("/api/programs/{pid}/log", response_class=PlainTextResponse)
 def log(pid: str, max_bytes: int = 65536):
-    try:
+    with _http_errors():
         return manager.read_log(pid, min(max_bytes, 1024 * 1024))
-    except KeyError:
-        raise HTTPException(404, "unknown program")

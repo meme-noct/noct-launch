@@ -17,6 +17,7 @@ from helpers import (
     TREE,
     custom_prog,
     prog,
+    pyc,
     wait_until,
 )
 
@@ -226,8 +227,7 @@ def test_started_program_env_has_no_own_venv(mgr, own_venv):
         "import os; print('venv=' + os.environ.get('VIRTUAL_ENV', 'none')); "
         "print('path=' + os.environ['PATH'])"
     )
-    cmd = f'{PY} -c "{code}"'
-    p = mgr.create(prog(cmd))
+    p = mgr.create(prog(pyc(code)))
     mgr.start(p.id)
     # 起動行にもコマンド文字列が出るので、行全体の一致で子の出力を待つ
     # (PATH が無関係なパスだけになっていること)
@@ -245,7 +245,7 @@ def test_open_terminal_env_has_no_own_venv(mgr, own_venv, monkeypatch, tmp_path,
     monkeypatch.setattr(manager.subprocess, "Popen", lambda *a, **kw: calls.append(kw))
     monkeypatch.setattr(manager.foreground, "snapshot", lambda *a: set())
     monkeypatch.setattr(manager.foreground, "front_new_window", lambda *a, **kw: None)
-    p = mgr.create(prog(f"{PY} -c pass"))
+    p = mgr.create(prog(pyc("pass")))
     mgr.open_terminal(p.id)
     assert "VIRTUAL_ENV" not in calls[0]["env"]
     assert calls[0]["env"]["PATH"] == own_venv[2]
@@ -274,7 +274,7 @@ def test_delete_stops_running(mgr):
 
 
 def _cwd_of_started(mgr, command):
-    cmd = f"{PY} -c \"import os; print('cwd=' + os.getcwd())\""
+    cmd = pyc("import os; print('cwd=' + os.getcwd())")
     p = mgr.create(prog(command or cmd))
     mgr.start(p.id)
     wait_until(lambda: mgr.status(p.id)["state"] != "running")

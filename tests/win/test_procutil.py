@@ -1,10 +1,13 @@
-"""子プロセスの補助(win/procutil.py)のテスト: 環境変数と作業フォルダの既定値。"""
+"""子プロセスの補助(win/procutil.py)のテスト: コマンドの起動、環境変数と作業フォルダの既定値。"""
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
-from noct_launch.win.procutil import clean_env, default_cwd
+from helpers import pyc
+
+from noct_launch.win.procutil import clean_env, default_cwd, popen_command
 
 
 def test_clean_env_removes_own_venv(own_venv):
@@ -37,3 +40,13 @@ def test_default_cwd_helper(tmp_path):
     assert default_cwd(f'"{sys.executable}" -x') == str(Path(sys.executable).parent)
     assert default_cwd("python x.py") is None
     assert default_cwd(str(tmp_path / "nope" / "a.exe")) is None
+
+
+def test_popen_command_uses_clean_env_and_default_cwd(own_venv):
+    """CLI・カスタム型の各コマンド・ターミナルが共有する起動口なので、ここで
+    ランチャーの venv が漏れたり、作業フォルダの既定値が抜けたりしないこと。
+    """
+    code = "import os; print(os.environ.get('VIRTUAL_ENV', 'none')); print(os.getcwd())"
+    proc = popen_command(pyc(code), stdout=subprocess.PIPE, text=True)
+    out, _ = proc.communicate(timeout=30)
+    assert out.splitlines() == ["none", str(Path(sys.executable).parent)]

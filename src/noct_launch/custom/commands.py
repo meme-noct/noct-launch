@@ -15,7 +15,7 @@ import threading
 from dataclasses import dataclass, field
 
 from ..core.models import HISTORY_LEN
-from ..win.procutil import kill_tree
+from ..win.procutil import kill_tree, popen_command
 
 DETAIL_MAX = 80  # 一覧に出す、状態コマンドの出力1行目の最大文字数
 
@@ -55,12 +55,7 @@ class CustomState:
 
 
 def run_capture(
-    command: str,
-    env: dict[str, str],
-    cwd: str | None,
-    timeout: float,
-    *,
-    merge_stderr: bool = False,
+    command: str, timeout: float, *, merge_stderr: bool = False
 ) -> tuple[int | None, bytes]:
     """コマンドを実行して (終了コード, 標準出力) を返す。
 
@@ -68,10 +63,8 @@ def run_capture(
     タイムアウトしたらツリーごと強制終了する(固まったコマンドが溜まらないように)。
     """
     try:
-        proc = subprocess.Popen(
-            command,  # 1つの文字列のまま渡す(シェルは使わない)
-            cwd=cwd,
-            env=env,
+        proc = popen_command(
+            command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT if merge_stderr else subprocess.DEVNULL,

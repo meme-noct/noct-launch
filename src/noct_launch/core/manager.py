@@ -22,9 +22,10 @@ import psutil
 from ..custom import templates
 from ..custom.controller import CustomController
 from ..win import foreground, winproc
-from ..win.procutil import clean_env, default_cwd, kill_all, tree
+from ..win.procutil import clean_env, default_cwd, kill_all, popen_command, tree
 from ..win.winproc import AttachedProcess
-from .logs import LogStore
+from .files import read_user_text, write_json
+from .logs import LogStore, write_marker
 from .models import HISTORY_LEN, Program, ProgramIn
 from .settings import ensure_settings_file, load_settings
 
@@ -47,13 +48,6 @@ STOP_TIMEOUT = 30.0  # 穏やかな停止(CTRL_BREAK)を待つ秒数。超えた
 # 同じ値を同じ API で読むので本来は完全一致する。PID の使い回しを見分けるためのもの
 CREATE_TIME_TOLERANCE = 0.01
 _ERROR_ACCESS_DENIED = 5
-
-
-def _write_json(path: Path, data: object) -> None:
-    # 書き込み途中で落ちても壊れたファイルが残らないよう、一時ファイルから置き換える
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
 
 
 def _coerce_order(v: object) -> float:
@@ -115,9 +109,8 @@ class Manager:
         if not self.config_file.exists():
             return
         loaded: list[tuple[float, int, Program]] = []
-        # 手で編集されうるので BOM 付きも読む(保存するときは BOM なし)
-        text = self.config_file.read_text(encoding="utf-8-sig")
-        for i, d in enumerate(json.loads(text)):
+        # 手で編集されうるので BOM 付きも読む
+        for i, d in enumerate(json.loads(read_user_text(self.config_file))):
             # order が無い・数値でない・重複している・飛んでいる等でも落とさない。
             # 使える order で安定ソートし(同値や不正値はファイル上の位置順)、振り直す。
             key = _coerce_order(d.get("order"))
@@ -135,7 +128,7 @@ class Manager:
     def _save(self) -> None:
         self._renumber()
         data = [p.dump() for p in self._programs.values()]
-        _write_json(self.config_file, data)
+        write_json(self.config_file, data)
 
     # ---- runs (再接続用の記録) ----------------------------------------
     def _load_runs(self) -> None:
@@ -199,7 +192,7 @@ class Manager:
                 for pid, r in self._runs.items()
                 if r.create_time is not None and r.proc.poll() is None
             }
-            _write_json(self.runs_file, data)
+            write_json(self.runs_file, data)
 
     def list(self) -> list[Program]:
         with self._lock:
@@ -336,12 +329,9 @@ class Manager:
                 "PYTHONIOENCODING": "utf-8",
             }
             started_at = time.time()
-            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started_at))
             # 子の出力はファイルへ直接書かせる。パイプで受けると、ランチャーが
             # 終了したときに子の書き込みが失敗し、子が落ちることがあるため
-            with open(self.logs.path(pid), "ab") as log:
-                log.write(f"\n===== start {stamp}: {prog.command}\n".encode())
-                log.flush()
+            with self.logs.open_run(pid, "start", prog.command, started_at) as log:
                 proc = self._spawn(prog.command, env, log)
             try:
                 create_time = psutil.Process(proc.pid).create_time()
@@ -367,11 +357,8 @@ class Manager:
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
 
         def popen(extra: int) -> subprocess.Popen:
-            # command は1つの文字列のまま渡す(Windows のコマンドライン解釈に
-            # 従い、シェルは使わない)
-            return subprocess.Popen(
+            return popen_command(
                 command,
-                cwd=default_cwd(command),
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=log,
@@ -385,11 +372,11 @@ class Manager:
             if getattr(e, "winerror", None) != _ERROR_ACCESS_DENIED:
                 raise
         proc = popen(0)
-        log.write(
-            "===== (注意) ランチャーが Job Object から抜けられないため、"
-            "ランチャーの終了時に一緒に終了する可能性があります\n".encode()
+        write_marker(
+            log,
+            "(注意) ランチャーが Job Object から抜けられないため、"
+            "ランチャーの終了時に一緒に終了する可能性があります",
         )
-        log.flush()
         return proc
 
     def stop(self, pid: str) -> None:
@@ -555,12 +542,7 @@ class Manager:
         before = foreground.snapshot(_TERMINAL_CLASSES)
         # ssh などのコンソールアプリを直接指定しても見えるよう、新しいコンソールで開く
         # (wt のような GUI アプリなら、コンソールは作られない)
-        subprocess.Popen(
-            command,  # 1つの文字列のまま渡す(シェルは使わない)
-            cwd=default_cwd(command),
-            env=clean_env(),
-            creationflags=subprocess.CREATE_NEW_CONSOLE,
-        )
+        popen_command(command, creationflags=subprocess.CREATE_NEW_CONSOLE)
         foreground.front_new_window(_TERMINAL_CLASSES, before)
 
     def read_log(self, pid: str, max_bytes: int = 64 * 1024) -> str:

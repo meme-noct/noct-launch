@@ -1,13 +1,31 @@
-"""子プロセスの補助(起動時の作業フォルダと環境変数、プロセスツリーの取得と強制終了)。"""
+"""子プロセスの補助(コマンドの起動、作業フォルダと環境変数、プロセスツリーの取得と強制終了)。"""
 
 from __future__ import annotations
 
 import ctypes
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 import psutil
+
+
+def popen_command(
+    command: str, *, env: dict[str, str] | None = None, **kw
+) -> subprocess.Popen:
+    """利用者が設定したコマンド文字列を子プロセスとして起動する。
+
+    command は1つの文字列のまま渡す(Windows のコマンドライン解釈に従い、シェルは
+    使わない)。作業フォルダは default_cwd、環境変数は既定で clean_env()。
+    残りの引数(標準入出力、creationflags など)はそのまま Popen に渡す。
+    """
+    return subprocess.Popen(
+        command,
+        cwd=default_cwd(command),
+        env=clean_env() if env is None else env,
+        **kw,
+    )
 
 
 def tree(root_pid: int) -> list[psutil.Process]:

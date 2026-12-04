@@ -11,10 +11,10 @@ import threading
 import time
 from collections.abc import Callable
 
-from ..core.logs import LogStore, decode_output
+from ..core.logs import LogStore, decode_output, write_marker
 from ..core.models import Commands, Program
 from ..core.settings import Settings
-from ..win.procutil import clean_env, default_cwd, kill_tree
+from ..win.procutil import kill_tree, popen_command
 from . import commands
 from .commands import CustomState
 
@@ -162,30 +162,25 @@ class CustomController:
 
     def _run_logged(self, pid: str, name: str, command: str) -> int | None:
         """操作のコマンドを実行し、出力と終了コードをログに残す。"""
-        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        with open(self._logs.path(pid), "ab") as log:
-            log.write(f"\n===== {name} {stamp}: {command}\n".encode())
-            log.flush()
+        with self._logs.open_run(pid, name, command) as log:
             try:
-                proc = subprocess.Popen(
-                    command,  # 1つの文字列のまま渡す(シェルは使わない)
-                    cwd=default_cwd(command),
-                    env=clean_env(),
+                proc = popen_command(
+                    command,
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NO_WINDOW,
                 )
             except OSError as e:
-                log.write(f"===== 起動できませんでした: {e}\n".encode())
+                write_marker(log, f"起動できませんでした: {e}")
                 return _SPAWN_FAILED
             try:
                 code = proc.wait(timeout=self.settings.op_timeout)
             except subprocess.TimeoutExpired:
                 kill_tree(proc.pid)
-                log.write("===== タイムアウトしたため強制終了しました\n".encode())
+                write_marker(log, "タイムアウトしたため強制終了しました")
                 return None
-            log.write(f"===== exit code {code}\n".encode())
+            write_marker(log, f"exit code {code}")
             return code
 
     def _wait_state(self, pid: str, st: CustomState, target: str) -> bool:
@@ -207,11 +202,7 @@ class CustomController:
             st.busy.add(kind)
         try:
             code, out = commands.run_capture(
-                command,
-                clean_env(),
-                default_cwd(command),
-                self.settings.check_timeout,
-                merge_stderr=kind == "log",
+                command, self.settings.check_timeout, merge_stderr=kind == "log"
             )
         finally:
             with st.lock:
