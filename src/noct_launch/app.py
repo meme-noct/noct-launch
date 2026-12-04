@@ -31,7 +31,13 @@ ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
 SECURITY_HEADERS = {
     # クリックジャッキング対策(古いブラウザ向けの X-Frame-Options と CSP の両方)
     "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "frame-ancestors 'none'",
+    # script-src: スクリプトは static の .js だけ。インラインのスクリプトやイベント
+    # ハンドラ属性は動かないので、エスケープ漏れがあっても注入されたものは実行されない。
+    # object-src / base-uri は script-src を迂回する手段(プラグイン、<base> による
+    # 読み込み先のすり替え)を塞ぐ
+    "Content-Security-Policy": (
+        "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'none'"
+    ),
     "X-Content-Type-Options": "nosniff",
     # 「URLを開く」で外部へ出るとき、Referer 経由で URL が漏れないように
     "Referrer-Policy": "no-referrer",

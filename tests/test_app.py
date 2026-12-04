@@ -1,5 +1,7 @@
 """Web API(app.py)のテスト: 認証・Host / Origin のチェック・各エンドポイント。"""
 
+import re
+
 import psutil
 import pytest
 from fastapi.testclient import TestClient
@@ -44,6 +46,19 @@ def test_static_js(client):
     assert 'src="/static/main.js"' in html
     # main.js が import する ui.js も(相対パスで)同じ場所にある
     assert "from './ui.js'" in client.get("/static/main.js").text
+
+
+def test_ui_has_no_inline_scripts(client):
+    """UI にインラインのスクリプト・イベントハンドラ属性・javascript: URL がないこと。
+    CSP(script-src 'self')の下では動かないので、書いても画面が黙って壊れるだけになる。
+    """
+    texts = [client.get("/").text] + [
+        client.get(f"/static/{n}").text for n in ("main.js", "ui.js")
+    ]
+    for text in texts:
+        assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", text)
+        assert not re.search(r"\son[a-z]+\s*=\s*[\"']", text)
+        assert not re.search(r"href\s*=\s*[\"']?\s*javascript:", text, re.IGNORECASE)
 
 
 def test_static_js_rejects_other_files(client):
@@ -120,6 +135,8 @@ def test_rejects_cross_site_writes(client):
 def test_security_headers(client):
     """iframe への埋め込み(クリックジャッキング)や MIME スニッフィング、
     Referer 経由の URL 漏れを防ぐヘッダが、正常応答にも拒否応答にも付くこと。
+    CSP は、表示した外部由来のテキストにエスケープ漏れがあっても、注入された
+    スクリプトを動かさないためのもの(スクリプトは同じオリジンのファイルだけ)。
     """
     for r in (
         client.get("/"),
@@ -128,7 +145,16 @@ def test_security_headers(client):
     ):
         h = r.headers
         assert h["x-frame-options"] == "DENY"
-        assert h["content-security-policy"] == "frame-ancestors 'none'"
+        csp = {
+            d.strip().split(" ", 1)[0]: d.strip().split(" ", 1)[1]
+            for d in h["content-security-policy"].split(";")
+        }
+        assert csp == {
+            "frame-ancestors": "'none'",
+            "script-src": "'self'",
+            "object-src": "'none'",
+            "base-uri": "'none'",
+        }
         assert h["x-content-type-options"] == "nosniff"
         assert h["referrer-policy"] == "no-referrer"
 
