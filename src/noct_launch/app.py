@@ -177,7 +177,10 @@ def list_programs():
 
 @app.post("/api/programs", status_code=201)
 def create_program(body: ProgramIn):
-    return _view(manager.create(body).id)
+    try:
+        return _view(manager.create(body).id)
+    except RuntimeError as e:  # id の重複
+        raise HTTPException(409, str(e))
 
 
 class OrderIn(BaseModel):
@@ -194,12 +197,12 @@ def reorder_programs(body: OrderIn):
 @app.put("/api/programs/{pid}")
 def update_program(pid: str, body: ProgramIn):
     try:
-        manager.update(pid, body)
+        p = manager.update(pid, body)
     except KeyError:
         raise HTTPException(404, "unknown program")
     except RuntimeError as e:
         raise HTTPException(409, str(e))
-    return _view(pid)
+    return _view(p.id)  # id を変更した場合は新しい id
 
 
 @app.delete("/api/programs/{pid}", status_code=204)

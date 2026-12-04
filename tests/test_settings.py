@@ -109,6 +109,7 @@ def test_op_timeout_kills_hung_operation(tmp_path):
     ok = f'{PY} -c "pass"'
     p = m.create(
         ProgramIn(
+            id="vm",
             name="vm",
             kind="custom",
             commands=Commands(start=hang, stop=ok, status=ok),

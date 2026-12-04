@@ -52,7 +52,7 @@
 <header>
   <h1>noct-launch</h1>
   <div>
-    <label class="inline" title="無効にすると、起動・停止・再起動ボタンが押されたとき確認ダイアログを表示せずにそのまま実行します"><input type="checkbox" id="confirm-ops" checked> 起動/停止の確認を取る</label>
+    <label class="inline" title="無効にすると、起動・停止・再起動ボタンが押されたとき確認ダイアログを表示せずにそのまま実行します"><input type="checkbox" id="confirm-ops" checked> 起動/停止時に確認メッセージを表示する</label>
     <button id="add">＋ 追加</button>
   </div>
 </header>
@@ -62,6 +62,9 @@
 <dialog id="edit"><form method="dialog" id="form">
   <h3 id="edit-title" style="margin-top:0"></h3>
   <label>名前</label><input name="name" required>
+  <label>ID(必須。半角・小文字の英数字と「_」「-」のみで32文字まで。先頭「-」不可)</label>
+  <input name="prog_id" required maxlength="32" pattern="[a-z0-9_][a-z0-9_\-]{0,31}" title="半角の小文字英数字と _ - で32文字まで(先頭に - は不可)" autocomplete="off" spellcheck="false">
+  <div id="id-note" style="color:var(--ng);font-size:14px" hidden>ID の変更には注意が必要です。実行中は変更できません。</div>
   <label>種類</label>
   <div>
     <label class="inline"><input type="radio" name="kind" value="cli"> CLI(常駐プロセスを起動する)</label>
@@ -99,6 +102,7 @@
     <label>ログコマンド(空なら操作の記録を表示)</label><textarea name="c_log" rows="2"></textarea>
   </div>
   <label>URL(任意。入力すると一覧に新しいタブで開くボタンが出ます)</label><input name="url" type="url" placeholder="http://127.0.0.1:8000/">
+  <div id="edit-err" style="color:var(--ng);margin-top:8px"></div>
   <div class="row"><button type="button" id="edit-cancel">キャンセル</button><button value="ok">保存</button></div>
 </form></dialog>
 
@@ -117,7 +121,12 @@ async function api(method, url, body) {
   const r = await fetch(url, { method, headers: body ? {'Content-Type':'application/json'} : {}, body: body ? JSON.stringify(body) : undefined });
   // ランチャーを再起動するとトークンが変わり、以前の Cookie は無効になる
   if (r.status === 401) throw new Error('認証が切れました。トレイの「UIを開く」か、コンソールに表示された URL から開き直してください');
-  if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail ?? d; } catch {} throw new Error(typeof d === 'string' ? d : JSON.stringify(d)); }
+  if (!r.ok) {
+    let d = r.statusText; try { d = (await r.json()).detail ?? d; } catch {}
+    // 入力の検証エラー(422)は [{msg: "Value error, ..."}] の形で来る
+    if (Array.isArray(d)) d = d.map(x => String(x.msg ?? JSON.stringify(x)).replace(/^Value error, /, '')).join(' / ');
+    throw new Error(typeof d === 'string' ? d : JSON.stringify(d));
+  }
   return r.status === 204 ? null : r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -159,7 +168,7 @@ function render() {
     const sub = custom
       ? `<div class="detail">${esc(p.detail || '')}${p.error ? ` <span class="error">${esc(p.error)}</span>` : ''}</div>`
       : `<div class="cmd" title="${esc(p.command)}">${esc(p.command)}</div>`;
-    return `<div class="card" data-id="${p.id}">
+    return `<div class="card" data-id="${esc(p.id)}">
       <div><span class="handle" draggable="true" title="ドラッグで並べ替え">⠿</span><span class="name">${esc(p.name)}</span>${custom ? '<span class="kind">カスタム型</span>' : ''}${p.state === 'none' ? '' : `<span class="badge ${p.state}">${LABEL[p.state] ?? esc(p.state)}</span>`}
         ${sub}</div>
       <div class="actions">
@@ -216,6 +225,8 @@ function openEdit(p) {
   $('#edit-title').textContent = p ? '編集' : '追加';
   const f = $('#form');
   f.name.value = p?.name ?? ''; f.command.value = p?.command ?? ''; f.url.value = p?.url ?? '';
+  // ID は自動で決めない(後から変えにくいので、利用者が必ず決める)
+  f.prog_id.value = p?.id ?? ''; $('#id-note').hidden = !p; $('#edit-err').textContent = '';
   f.kind.value = p?.kind ?? 'cli';
   for (const k of CMD_KEYS) f['c_' + k].value = p?.commands?.[k] ?? '';
   $('#tpl').value = ''; showTemplate();
@@ -290,15 +301,35 @@ $('#tpl-apply').onclick = () => {
 $('#add').onclick = () => openEdit(null);
 $('#edit-cancel').onclick = () => $('#edit').close('cancel');
 $('#log-close').onclick = () => { logId = null; $('#log').close(); };
+// ID の変更の確認。変更してよければ true。実行中(と分かる)なら止めてもらう
+const BUSY_STATES = ['running', 'starting', 'stopping', 'restarting'];
+function confirmRename(oldId, newId) {
+  const p = programs.find(x => x.id === oldId);
+  if (p && (p.busy || BUSY_STATES.includes(p.state))) {
+    $('#edit-err').textContent = '実行中は ID を変更できません。停止してから、もう一度保存してください';
+    return false;
+  }
+  // 状態が不明・状態コマンドなしのカスタム型は、実行中かどうかを確かめられない
+  const unsure = p?.kind === 'custom' && ['unknown', 'none'].includes(p.state);
+  return confirm((unsure ? '【実行中かどうかを確認できません】実行中の場合は、先に停止してから変更してください。\n\n' : '')
+    + `ID を「${oldId}」から「${newId}」に変更しますか?\n\n`
+    + 'ログファイルの名前も変更します。外部のスクリプトなどで ID やログファイル名が参照されている場合は、動作しなくなる可能性があります。');
+}
+
 $('#form').addEventListener('submit', async ev => {
+  ev.preventDefault();  // 失敗したときに入力を失わないよう、成功したときだけ閉じる
   if (ev.submitter?.value !== 'ok') return;
   const f = ev.target;
   const kind = f.kind.value;
-  const body = { name: f.name.value, kind, url: f.url.value };
+  const body = { id: f.prog_id.value, name: f.name.value, kind, url: f.url.value };
   if (kind === 'custom') body.commands = Object.fromEntries(CMD_KEYS.map(k => [k, f['c_' + k].value]));
   else body.command = f.command.value;
-  try { await (editingId ? api('PUT', `/api/programs/${editingId}`, body) : api('POST', '/api/programs', body)); }
-  catch (e) { $('#err').textContent = e.message; }
+  $('#edit-err').textContent = '';
+  if (editingId && body.id !== editingId && !confirmRename(editingId, body.id)) return;
+  try {
+    await (editingId ? api('PUT', `/api/programs/${editingId}`, body) : api('POST', '/api/programs', body));
+    $('#edit').close('ok');
+  } catch (e) { $('#edit-err').textContent = e.message; }
   refresh();
 });
 

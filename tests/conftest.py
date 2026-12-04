@@ -1,3 +1,4 @@
+import itertools
 import sys
 import time
 
@@ -34,7 +35,16 @@ def _short_stop_timeout(monkeypatch):
     monkeypatch.setattr(manager, "STOP_TIMEOUT", 0.5)
 
 
+_ids = itertools.count()
+
+
+def new_id() -> str:
+    """テスト用の重複しない id(id は必須で、利用者が決めるもののため)。"""
+    return f"t{next(_ids)}"
+
+
 def prog(command: str, **kw) -> ProgramIn:
+    kw.setdefault("id", new_id())
     return ProgramIn(name=kw.pop("name", "t"), command=command, **kw)
 
 

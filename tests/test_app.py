@@ -32,7 +32,7 @@ def test_requires_token(anon):
     """
     assert anon.get("/").status_code == 401
     assert anon.get("/api/programs").status_code == 401
-    r = anon.post("/api/programs", json={"name": "x", "command": "x"})
+    r = anon.post("/api/programs", json={"id": "x", "name": "x", "command": "x"})
     assert r.status_code == 401
     assert anon.get("/?token=wrong").status_code == 401
     # 非 ASCII のトークンでも 500 にならない
@@ -60,7 +60,7 @@ def test_rejects_foreign_host_and_origin(client):
     r = client.post(
         "/api/programs",
         headers={"Origin": "http://evil.example"},
-        json={"name": "x", "command": "x"},
+        json={"id": "x", "name": "x", "command": "x"},
     )
     assert r.status_code == 403
     assert (
@@ -75,7 +75,7 @@ def test_rejects_cross_site_writes(client):
     """Origin を付けない他サイト起点の書き込みでも、任意コマンド登録を許さないこと。
     読み取り・同一オリジン・ヘッダなしのクライアント(curl 等)は妨げない。
     """
-    body = {"name": "x", "command": "x"}
+    body = {"id": "x", "name": "x", "command": "x"}
     for site in ("cross-site", "same-site"):
         r = client.post("/api/programs", headers={"Sec-Fetch-Site": site}, json=body)
         assert r.status_code == 403
@@ -106,7 +106,9 @@ def test_security_headers(client):
 def test_validation(client):
     """不正な入力や存在しない id が、500 ではなく適切なエラーになること。"""
     assert (
-        client.post("/api/programs", json={"name": "", "command": "x"}).status_code
+        client.post(
+            "/api/programs", json={"id": "x", "name": "", "command": "x"}
+        ).status_code
         == 422
     )
     assert client.post("/api/programs/nope/start").status_code == 404
@@ -116,14 +118,18 @@ def test_lifecycle_via_api(client):
     """UI が使う一連の操作が API 経由でつながって動き、
     状態に応じたステータスコードを返すこと。
     """
-    p = client.post("/api/programs", json={"name": "s", "command": SLEEPER}).json()
+    p = client.post(
+        "/api/programs", json={"id": "s", "name": "s", "command": SLEEPER}
+    ).json()
     assert p["state"] == "stopped"
 
     assert client.post(f"/api/programs/{p['id']}/start").json()["state"] == "running"
     assert client.post(f"/api/programs/{p['id']}/start").status_code == 409
     assert client.post(f"/api/programs/{p['id']}/stop").json()["state"] == "stopped"
 
-    r = client.put(f"/api/programs/{p['id']}", json={"name": "s2", "command": SLEEPER})
+    r = client.put(
+        f"/api/programs/{p['id']}", json={"id": "s", "name": "s2", "command": SLEEPER}
+    )
     assert r.json()["name"] == "s2"
     assert "===== start" in client.get(f"/api/programs/{p['id']}/log").text
 
@@ -136,7 +142,9 @@ def test_reorder_via_api(client):
     パス order が pid と解釈されるルート定義順の誤りも検出する。
     """
     ids = [
-        client.post("/api/programs", json={"name": n, "command": "x"}).json()["id"]
+        client.post("/api/programs", json={"id": n, "name": n, "command": "x"}).json()[
+            "id"
+        ]
         for n in "abc"
     ]
     r = client.put("/api/programs/order", json={"ids": [ids[2], ids[0], ids[1]]})
@@ -146,7 +154,9 @@ def test_reorder_via_api(client):
     assert [(p["name"], p["order"]) for p in got] == [("c", 0), ("a", 1), ("b", 2)]
 
     # 編集しても位置は変わらない
-    client.put(f"/api/programs/{ids[0]}", json={"name": "a2", "command": "x"})
+    client.put(
+        f"/api/programs/{ids[0]}", json={"id": "a", "name": "a2", "command": "x"}
+    )
     assert [p["name"] for p in client.get("/api/programs").json()] == ["c", "a2", "b"]
 
     # 不正な本文は 422、未知 id は無視
@@ -159,7 +169,7 @@ def test_bad_command_reports_400(client):
     原因の分かるエラーとして UI に返ること。
     """
     p = client.post(
-        "/api/programs", json={"name": "b", "command": "no-such-exe-xyz"}
+        "/api/programs", json={"id": "b", "name": "b", "command": "no-such-exe-xyz"}
     ).json()
     assert client.post(f"/api/programs/{p['id']}/start").status_code == 400
 
@@ -173,7 +183,9 @@ def test_shutdown_leaves_programs_running(tmp_path, monkeypatch):
     monkeypatch.setenv("NOCT_LAUNCH_HOME", str(tmp_path))
     with TestClient(app, base_url="http://127.0.0.1") as c:
         c.get(f"/?token={TOKEN}")
-        p = c.post("/api/programs", json={"name": "s", "command": SLEEPER}).json()
+        p = c.post(
+            "/api/programs", json={"id": "s", "name": "s", "command": SLEEPER}
+        ).json()
         child = c.post(f"/api/programs/{p['id']}/start").json()["pid"]
     try:
         assert psutil.pid_exists(child)
@@ -193,20 +205,26 @@ def test_custom_program_via_api(client):
     """UI がカスタム型を登録・取得でき、コマンドが1つもない定義は 422 で弾くこと。"""
     cmds = {"start": "a", "stop": "b", "status": "c"}
     p = client.post(
-        "/api/programs", json={"name": "vm", "kind": "custom", "commands": cmds}
+        "/api/programs",
+        json={"id": "vm", "name": "vm", "kind": "custom", "commands": cmds},
     ).json()
     assert p["kind"] == "custom" and p["commands"]["status"] == "c"
     assert p["state"] == "unknown" and p["busy"] is False
     r = client.post(
         "/api/programs",
-        json={"name": "vm", "kind": "custom", "commands": {"start": ""}},
+        json={"id": "vm2", "name": "vm", "kind": "custom", "commands": {"start": ""}},
     )
     assert r.status_code == 422
     # コマンドはどれも任意。未設定の操作は 409(再起動は、再起動コマンドか、
     # 起動と停止の両方がないと 409)
     q = client.post(
         "/api/programs",
-        json={"name": "m", "kind": "custom", "commands": {"start": "a", "status": "c"}},
+        json={
+            "id": "m",
+            "name": "m",
+            "kind": "custom",
+            "commands": {"start": "a", "status": "c"},
+        },
     )
     assert q.status_code == 201
     qid = q.json()["id"]

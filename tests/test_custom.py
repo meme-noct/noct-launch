@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import psutil
 import pytest
-from conftest import PY, SLEEPER, prog, wait_until
+from conftest import PY, SLEEPER, new_id, prog, wait_until
 from pydantic import ValidationError
 
 from noct_launch import custom, manager
@@ -35,8 +35,13 @@ def env(tmp_path, monkeypatch):
     return flag, cmds
 
 
-def custom_prog(cmds: dict, **kw) -> ProgramIn:
-    return ProgramIn(name="vm", kind="custom", commands=Commands(**{**cmds, **kw}))
+def custom_prog(cmds: dict, id: str | None = None, **kw) -> ProgramIn:
+    return ProgramIn(
+        id=id or new_id(),
+        name="vm",
+        kind="custom",
+        commands=Commands(**{**cmds, **kw}),
+    )
 
 
 def wait_idle(mgr, pid):
@@ -388,7 +393,7 @@ def test_required_commands(body):
     何もできない項目として保存させないこと。
     """
     with pytest.raises(ValidationError):
-        ProgramIn(**body)
+        ProgramIn(id="a", **body)  # id があっても、コマンドがないことで弾かれる
 
 
 def test_stop_command_is_optional(mgr, env):
@@ -442,7 +447,7 @@ def test_any_single_command_is_enough(mgr):
     """監視だけ・ssh を開くだけの項目のように、コマンドが1つだけの項目も登録できること。"""
     for key in ("start", "stats", "terminal", "status", "log"):
         assert mgr.create(
-            ProgramIn(name=key, kind="custom", commands=Commands(**{key: "x"}))
+            ProgramIn(id=key, name=key, kind="custom", commands=Commands(**{key: "x"}))
         ).commands
 
 
@@ -472,6 +477,7 @@ def test_restart_availability(mgr, start, stop, restart, ok):
     """
     p = mgr.create(
         ProgramIn(
+            id="r",
             name="r",
             kind="custom",
             commands=Commands(start=start, stop=stop, restart=restart, terminal="t"),
@@ -519,7 +525,9 @@ def test_monitor_without_status_is_manual(mgr, env):
     手でチェックを入れれば統計が表示されること。
     """
     p = mgr.create(
-        ProgramIn(name="m", kind="custom", commands=Commands(stats=pyc(STATS_OK)))
+        ProgramIn(
+            id="m", name="m", kind="custom", commands=Commands(stats=pyc(STATS_OK))
+        )
     )
     assert mgr.status(p.id)["state"] == "none"
     mgr.set_monitor(p.id, True)
@@ -532,6 +540,33 @@ def test_kind_change_rejected_while_running(mgr, env):
     p = mgr.create(prog(SLEEPER))
     mgr.start(p.id)
     with pytest.raises(RuntimeError):
-        mgr.update(p.id, custom_prog(env[1]))
+        mgr.update(p.id, custom_prog(env[1], id=p.id))
     mgr.stop(p.id)
-    assert mgr.update(p.id, custom_prog(env[1])).kind == "custom"
+    assert mgr.update(p.id, custom_prog(env[1], id=p.id)).kind == "custom"
+
+
+def test_rename_custom_rejected_while_running(mgr, env):
+    """カスタム型でも、状態コマンドで実行中と分かっている間は id を変えさせないこと。
+    停止していれば変更でき、状態や操作の記録も引き継がれること。
+    """
+    _, cmds = env
+    p = mgr.create(custom_prog(cmds, id="vm"))
+    mgr.start(p.id)
+    assert wait_idle(mgr, p.id)["state"] == "running"
+    with pytest.raises(RuntimeError, match="停止してから"):
+        mgr.update("vm", custom_prog(cmds, id="vm2"))
+    mgr.stop(p.id)
+    assert wait_idle(mgr, p.id)["state"] == "stopped"
+    mgr.update("vm", custom_prog(cmds, id="vm2"))
+    assert mgr.status("vm2")["state"] == "stopped"
+    assert "===== start" in mgr.read_log("vm2")
+
+
+def test_rename_custom_allowed_when_state_unknown(mgr, env):
+    """状態コマンドがなく実行中かどうかを確かめられない項目は、サーバーでは拒否せず
+    変更できること(注意は UI で出す。止められないと何も編集できなくなるため)。
+    """
+    _, cmds = env
+    p = mgr.create(custom_prog(cmds, id="ns", status=""))
+    assert mgr.status(p.id)["state"] == "none"
+    assert mgr.update("ns", custom_prog(cmds, id="ns2", status="")).id == "ns2"

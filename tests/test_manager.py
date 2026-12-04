@@ -19,7 +19,7 @@ def test_crud_persists(tmp_path):
     """
     m = Manager(tmp_path)
     p = m.create(prog(SLEEPER, name="a"))
-    m.update(p.id, prog(SLEEPER, name="b"))
+    m.update(p.id, prog(SLEEPER, name="b", id=p.id))
     assert [x.name for x in Manager(tmp_path).list()] == ["b"]
 
     m.delete(p.id)
@@ -46,7 +46,7 @@ def test_update_keeps_position(tmp_path):
     """編集しただけでアプリが一覧の別の位置へ移動しないこと。"""
     m = Manager(tmp_path)
     a, b = m.create(prog(SLEEPER, name="a")), m.create(prog(SLEEPER, name="b"))
-    m.update(a.id, prog(SLEEPER, name="a2"))
+    m.update(a.id, prog(SLEEPER, name="a2", id=a.id))
     assert _names(tmp_path) == ["a2", "b"]
     assert m.get(a.id).order == 0 and m.get(b.id).order == 1
 
@@ -371,7 +371,7 @@ def _start_in_other_launcher(home: Path, command: str) -> tuple[str, int]:
         "from pathlib import Path\n"
         "from noct_launch.manager import Manager, ProgramIn\n"
         f"m = Manager(Path({str(home)!r}))\n"
-        f"p = m.create(ProgramIn(name='t', command={command!r}))\n"
+        f"p = m.create(ProgramIn(id='t', name='t', command={command!r}))\n"
         "m.start(p.id)\n"
         "print(p.id, m.status(p.id)['pid'], flush=True)\n"
         "time.sleep(600)\n"

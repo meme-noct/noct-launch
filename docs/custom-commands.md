@@ -113,12 +113,12 @@ wsl -d Ubuntu -e sh -c "s=$(docker inspect -f '{{.State.Status}}' web) || exit 1
 ```jsonc
 [
   // CLI: command を常駐プロセスとして起動する
-  {"id": "a1b2c3d4", "kind": "cli", "name": "api", "command": "\"C:\\app\\api.exe\" --port 8000", "url": "", "order": 0},
+  {"id": "foo-cmd", "kind": "cli", "name": "foo cmd", "command": "\"C:\\app\\foo.exe\" --port 8000", "url": "http://localhost:8000/", "order": 0},
   // カスタム型
-  {"id": "e5f6a7b8", "kind": "custom", "name": "web", "url": "", "order": 1,
+  {"id": "bar-env", "kind": "custom", "name": "bar environment", "url": "", "order": 1,
    "commands": {
-     "start": "wsl -d Ubuntu -e docker start web",
-     "stop": "wsl -d Ubuntu -e docker stop web",
+     "start": "wsl -d Ubuntu -e docker start bar",
+     "stop": "wsl -d Ubuntu -e docker stop bar",
      "restart": "",
      "status": "...",
      "stats": "",
@@ -128,6 +128,12 @@ wsl -d Ubuntu -e sh -c "s=$(docker inspect -f '{{.State.Status}}' web) || exit 1
 ]
 ```
 
+- `id` は項目を見分ける名前で、ログのファイル名(`logs/<id>.<日時>.log`)や `runs.json` のキーにも使います。UI から登録・編集するときは必須で、次の書式に限ります。
+  - 半角の小文字英数字と `_` `-` で、1〜32文字。先頭に `-` は使えません。
+  - Windows の予約デバイス名(`con` `prn` `aux` `nul` `com0`〜`com9` `lpt0`〜`lpt9`)と `order` は使えません。
+  - 大文字小文字だけが違う ID は、同じ ID とみなします(重複として登録できません)。
+  - `programs.json` から読み込むときは書式を確かめません。以前に自動生成された ID(`a1b2c3d4` のような8桁の16進数)や手で書いた ID も、そのまま使えます。
+- ID は UI から変更できます。変更すると、その項目のログファイルの名前も新しい ID に付け替えます。実行中(状態コマンドで分かる範囲)と、起動・停止・再起動の実行中は変更できません。外部のスクリプトなどで ID やログファイル名を使っている場合は、合わせて直してください。
 - `cli` の項目は `commands` を、`custom` の項目は `command` を持ちません(保存時に書きません)。
 - `custom` では、`commands` のどれか1つ以上が空でないことが必要です。
 

@@ -13,7 +13,6 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -133,7 +132,34 @@ class Commands(BaseModel):
         return v.strip()
 
 
-class ProgramIn(BaseModel):
+# id の書式。ログのファイル名(logs/<id>.<日時>.log)や URL にそのまま使うので、
+# どの OS のファイル名でも問題にならない文字に限る。小文字だけにするのは、Windows
+# (と macOS の既定)のファイル名が大文字小文字を区別せず、ログが混ざるのを防ぐため
+ID_MAX_LEN = 32
+_ID_RE = re.compile(rf"[a-z0-9_][a-z0-9_-]{{0,{ID_MAX_LEN - 1}}}")
+# 使えない id。Windows の予約デバイス名(拡張子を付けてもファイル名にできない)と、
+# API のパスと重なるもの(PUT /api/programs/order は並べ替え)。
+# Unix 系の予約名("." と "..")は文字種で弾ける。先頭の "-" はコマンドの
+# オプションと紛らわしいので書式で禁止している
+_RESERVED_IDS = frozenset(
+    {"con", "prn", "aux", "nul", "order"}
+    | {f"{d}{i}" for d in ("com", "lpt") for i in range(10)}
+)
+
+
+def check_id(v: str) -> str:
+    """UI・API から指定された id を確かめる。使えなければ ValueError。"""
+    if not _ID_RE.fullmatch(v):
+        raise ValueError(
+            f"ID は半角の小文字英数字と _ - で、{ID_MAX_LEN}文字までにしてください"
+            "(先頭に - は使えません)"
+        )
+    if v in _RESERVED_IDS:
+        raise ValueError(f"ID に「{v}」は使えません(予約されている名前です)")
+    return v
+
+
+class ProgramBase(BaseModel):
     name: str = Field(min_length=1)
     # "cli": command を常駐プロセスとして起動する / "custom": commands の各コマンドで扱う
     # programs.json に kind がない項目(旧形式)は cli
@@ -152,7 +178,7 @@ class ProgramIn(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _check_kind(self) -> ProgramIn:
+    def _check_kind(self) -> ProgramBase:
         # 種類に関係しない側は捨てる(保存時に混ざらないように)
         if self.kind == "cli":
             self.command = self.command.strip()
@@ -175,7 +201,19 @@ class ProgramIn(BaseModel):
         return d
 
 
-class Program(ProgramIn):
+class ProgramIn(ProgramBase):
+    """UI・API からの登録・編集の内容。id は利用者が決める(必須)。"""
+
+    id: str
+
+    @field_validator("id")
+    @classmethod
+    def _check_id(cls, v: str) -> str:
+        return check_id(v)
+
+
+class Program(ProgramBase):
+    # programs.json から読むときは書式を確かめない(手で書かれた id もそのまま使う)
     id: str
     # 表示順(0 始まりの連番)。ProgramIn には含めない(編集で順序が変わらないように)
     order: int = 0
@@ -332,9 +370,17 @@ class Manager:
                 raise KeyError(pid)
             return self._programs[pid]
 
+    def _check_unique(self, new_id: str, own: str | None = None) -> None:
+        # 手で書かれた programs.json には大文字の id もありうるので、大文字小文字を
+        # 無視して比べる(ログのファイル名が Windows では区別されないため)
+        for i in self._programs:
+            if i != own and i.lower() == new_id.lower():
+                raise RuntimeError(f"ID「{new_id}」は既に使われています")
+
     def create(self, body: ProgramIn) -> Program:
         with self._lock:
-            p = Program(id=uuid.uuid4().hex[:8], **body.model_dump())
+            self._check_unique(body.id)
+            p = Program(**body.model_dump())
             self._programs[p.id] = p
             self._save()
             return p
@@ -342,6 +388,13 @@ class Manager:
     def update(self, pid: str, body: ProgramIn) -> Program:
         with self._lock:
             old = self.get(pid)
+            new_id = body.id
+            if new_id != pid:
+                # 変更できるかを先に確かめる(種類の変更などを途中まで適用しないように)
+                self._check_unique(new_id, own=pid)
+                self._check_renamable(pid)
+                # 実行中でないことを確かめたので、この後の種類の変更の確認では失敗しない
+                self._rename_logs(pid, new_id)
             if old.kind != body.kind:
                 run = self._runs.get(pid)
                 if run and run.proc.poll() is None:
@@ -352,10 +405,68 @@ class Manager:
                     raise RuntimeError("操作の実行中は種類を変更できません")
                 self._runs.pop(pid, None)
                 self._customs.pop(pid, None)
-            p = Program(id=pid, order=old.order, **body.model_dump())
-            self._programs[pid] = p  # 既存キーへの代入なので辞書上の位置は変わらない
+            p = Program(order=old.order, **body.model_dump())
+            if new_id == pid:
+                self._programs[pid] = (
+                    p  # 既存キーへの代入なので辞書上の位置は変わらない
+                )
+                self._save()
+                return p
+            # 表示順を保ったままキーを付け替える
+            self._programs = {
+                (new_id if k == pid else k): (p if k == pid else v)
+                for k, v in self._programs.items()
+            }
+            # 停止済みの記録(終了コードの表示)やカスタム型の状態も引き継ぐ
+            if pid in self._runs:
+                self._runs[new_id] = self._runs.pop(pid)
+            if pid in self._customs:
+                self._customs[new_id] = self._customs.pop(pid)
             self._save()
+            self._save_runs()
             return p
+
+    def _check_renamable(self, pid: str) -> None:
+        """id を変えてよいか。実行中・操作中なら RuntimeError。
+
+        CLI は実行中の子がログファイルを開いたまま書き続けるので、名前を変えられない。
+        カスタム型は状態コマンドで分かる範囲で確かめる(状態が不明・状態コマンドなし
+        の場合は確かめられないので、UI 側で利用者に注意を出す)。
+        """
+        msg = "実行中は ID を変更できません。停止してから、もう一度保存してください"
+        if self.get(pid).kind == "cli":
+            run = self._runs.get(pid)
+            if run and run.proc.poll() is None:
+                raise RuntimeError(msg)
+            return
+        st = self._custom_status(pid)
+        if st["busy"]:
+            raise RuntimeError("操作の実行中は ID を変更できません")
+        if st["state"] in ("running", "starting", "stopping", "restarting"):
+            raise RuntimeError(msg)
+
+    def _rename_logs(self, old: str, new: str) -> None:
+        """ログファイルの名前を新しい id に付け替える。
+
+        1つでも失敗したら(使用中など)元に戻して RuntimeError にする。ログが新旧の
+        id に分かれて残ったり、書き込み中のファイルと食い違ったりしないように。
+        """
+        done: list[tuple[Path, Path]] = []
+        try:
+            for src in self._log_files(old):
+                dst = src.with_name(new + src.name[len(old) :])
+                src.rename(dst)
+                done.append((src, dst))
+        except OSError as e:
+            for src, dst in reversed(done):
+                try:
+                    dst.rename(src)
+                except OSError:
+                    pass
+            raise RuntimeError(
+                f"ログファイルの名前を変更できませんでした({e.strerror or e})。"
+                "実行中の場合は、停止してから、もう一度保存してください"
+            ) from e
 
     def reorder(self, ids: list[str]) -> None:
         """ids の順に並べ替える。未知の id・重複は無視し、含まれないものは元の順で後ろに回す。"""
