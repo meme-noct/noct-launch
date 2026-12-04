@@ -12,20 +12,33 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 - データ: `<repo>/data`(環境変数 `NOCT_LAUNCH_HOME` で変更)。ファイルの一覧は `docs/design.md`。
 ## 構成
 
-- `src/noct_launch/manager.py`: 中核。項目の保存・読み込み(`programs.json`)、`runs.json` による再接続、CLI のプロセスの起動・停止と CPU・メモリの計測、種類(CLI / カスタム型)ごとの処理の振り分け。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中のプログラムを2秒ごとに計測する。
-- `src/noct_launch/models.py`: 項目の定義(`Program` / `ProgramIn` / `Commands`)と ID の検証。
-- `src/noct_launch/logs.py`: ログファイル(`logs/`)の置き場所・一覧・掃除・改名・末尾の読み出しと、表示用のデコード(UTF-8 / OEM コードページの混在、ANSI の除去)。
-- `src/noct_launch/custom_controller.py`: カスタム型の操作(起動・停止・再起動をスレッドで実行)、状態の取得、統計のモニタ。`Manager.custom` から使う。`loop` が(既定で)5秒ごとに状態コマンドを実行する。
-- `src/noct_launch/custom.py`: カスタム型の補助(コマンドの実行とタイムアウト、統計の解釈、実行時の状態 `CustomState`)。コマンドの取り決めと `programs.json` の形式は公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
-- `src/noct_launch/settings.py`: `settings.toml` の読み込みと雛形の生成(形式は公開仕様として `docs/settings.md`)。
-- `src/noct_launch/procutil.py`: 子プロセスの補助(作業フォルダの既定値、ランチャーの venv を除いた環境変数、プロセスツリーの取得と強制終了)。
-- `src/noct_launch/templates.py`: カスタム型のテンプレートの読み込み(既定 + 利用者のファイルを id 単位で合わせる)。`/api/templates` が編集画面を開くたびに呼ぶ。placeholder の置換と pattern の検証はブラウザ側(`index.html`)。
-- `src/noct_launch/winproc.py`: ctypes による Windows のプロセス操作。再接続したプロセスを Popen と同じ形で扱う `AttachedProcess` と、別コンソールの子に CTRL_BREAK を送る補助プロセス(このファイル自体をスクリプトとして実行する)。
-- `src/noct_launch/app.py`: FastAPI の薄い層と、Host / Origin をチェックするミドルウェア。
-- `src/noct_launch/tray.py`: タスクトレイ常駐版(`noct-launch-tray`、gui-scripts なのでコンソールなしで起動する。`--port N` のみ)。uvicorn をスレッドで動かし、メインスレッドは pystray。ミューテックスで二重起動を防ぐ。
-- `src/noct_launch/static/index.html`: UI のすべて。素の JS でビルド不要。`/api/programs` を2秒ごとにポーリングする。
+`src/noct_launch/` 直下は入口と Web 層だけにして、残りは役割ごとのサブパッケージ(`core/` / `custom/` / `win/`)に置く。依存の向きは `win` ← `core` ⇄ `custom`(`win` はどちらにも依存しない)。
+
+- 直下
+  - `app.py`: FastAPI の薄い層と、Host / Origin をチェックするミドルウェア。
+  - `__main__.py`: コンソール版の入口(`noct-launch`)。uvicorn には `"noct_launch.app:app"` を文字列で渡している。
+  - `tray.py`: タスクトレイ常駐版(`noct-launch-tray`、gui-scripts なのでコンソールなしで起動する。`--port N` のみ)。uvicorn をスレッドで動かし、メインスレッドは pystray。ミューテックスで二重起動を防ぐ。
+  - `opener.py`: サーバーの起動を待ってブラウザを開く(2つの入口で共用)。
+  - `static/index.html`: UI のすべて。素の JS でビルド不要。`/api/programs` を2秒ごとにポーリングする。
+- `core/`
+  - `manager.py`: 中核。項目の保存・読み込み(`programs.json`)、`runs.json` による再接続、CLI のプロセスの起動・停止と CPU・メモリの計測、種類(CLI / カスタム型)ごとの処理の振り分け。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中のプログラムを2秒ごとに計測する。
+  - `models.py`: 項目の定義(`Program` / `ProgramIn` / `Commands`)と ID の検証。
+  - `logs.py`: ログファイル(`logs/`)の置き場所・一覧・掃除・改名・末尾の読み出しと、表示用のデコード(UTF-8 / OEM コードページの混在、ANSI の除去)。
+  - `settings.py`: `settings.toml` の読み込みと雛形の生成(形式は公開仕様として `docs/settings.md`)。
+- `custom/`: カスタム型。コマンドの取り決めと `programs.json` の形式は公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
+  - `controller.py`: 操作(起動・停止・再起動をスレッドで実行)、状態の取得、統計のモニタ。`Manager.custom` から使う。`loop` が(既定で)5秒ごとに状態コマンドを実行する。
+  - `commands.py`: コマンドの実行とタイムアウト、統計の解釈、実行時の状態 `CustomState`。
+  - `templates.py`: テンプレートの読み込み(既定の `default_templates.toml` + 利用者のファイルを id 単位で合わせる)。`/api/templates` が編集画面を開くたびに呼ぶ。placeholder の置換と pattern の検証はブラウザ側(`index.html`)。
+- `win/`
+  - `winproc.py`: ctypes による Windows のプロセス操作。再接続したプロセスを Popen と同じ形で扱う `AttachedProcess` と、別コンソールの子に CTRL_BREAK を送る補助プロセス(このファイル自体をスクリプトとして実行するので、標準ライブラリ以外を import しない)。
+  - `procutil.py`: 子プロセスの補助(作業フォルダの既定値、ランチャーの venv を除いた環境変数、プロセスツリーの取得と強制終了)。
+  - `foreground.py`: 開いたエクスプローラー・ターミナルのウィンドウを前面に出す。
 
 ## テストの書き方
+
+- テストは、主に守っている仕様を持つモジュールと同じ階層に置く(`src/noct_launch/core/manager.py` → `tests/core/test_manager.py`)。Manager 経由で動かす結合テストも、確かめたい仕様の持ち主の側に置く(例: カスタム型の操作は `tests/custom/test_controller.py`)。
+- 共有の定数と補助関数は `tests/helpers.py`(`from helpers import ...`)、フィクスチャは `tests/conftest.py` に置く。`conftest` から直接 import しない。
+- テストのファイル名は、フォルダが違っても重複させない(`tests/` 以下に `__init__.py` を置いていないため)。
 
 - テストを追加するときは、テスト関数の docstring に、そのテストを追加した意図を日本語で書く。何を確認するかの言い換えではなく、何を守りたいのか(防ぎたい不具合・保ちたい仕様)が分かるように書く。
 - テストの内容を変えたときは、docstring も合わせて直す。
@@ -37,7 +50,7 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 - 公開仕様(利用者・外部が依存するもの)は、変えるときに同じコミットで更新する。
   - `docs/custom-commands.md`: カスタム型のコマンドの取り決め、`programs.json` の形式、ID の書式
   - `docs/settings.md`: `settings.toml`
-  - `docs/custom-templates.md`: `custom-templates.toml`(既定は `src/noct_launch/default_templates.toml`)
+  - `docs/custom-templates.md`: `custom-templates.toml`(既定は `src/noct_launch/custom/default_templates.toml`)
 - 公開仕様の文書には、利用者に必要なことだけを書く。実現手段や内部の事情は `docs/design.md` かコードのコメントに書く。些末なワークアラウンドは、全体のドキュメントでなくコードのコメントに書く。
 
 ## 決定事項(相談なしに覆さない)
@@ -51,6 +64,6 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 
 ## はまりどころ
 
-プロセス制御やコンソール周りの細かい事情は、該当コード(`manager.py` の `start` / `stop` / `_sample_one`、`tray.py`、`app.py` のミドルウェア、テスト)のコメントに書いてある。ここにはコードの外の注意だけを置く。
+プロセス制御やコンソール周りの細かい事情は、該当コード(`core/manager.py` の `start` / `stop` / `_sample_one`、`tray.py`、`app.py` のミドルウェア、テスト)のコメントに書いてある。ここにはコードの外の注意だけを置く。
 
 - `uv run` を `TerminateProcess` で終了しても、その子の Python は生き残る。テスト用スクリプトから `uv run` でサーバーを起動した場合は、`uv` の PID ではなく、ポートを listen している PID を kill すること。

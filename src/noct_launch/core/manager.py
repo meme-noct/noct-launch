@@ -1,7 +1,7 @@
 """項目の保存、CLI のプロセスの起動・停止・計測、種類ごとの処理の振り分け。
 
-カスタム型の操作・状態は custom_controller、ログファイルは logs、
-項目の定義は models にある。
+カスタム型の操作・状態は custom.controller、ログファイルは core.logs、
+項目の定義は core.models にある。
 """
 
 from __future__ import annotations
@@ -19,19 +19,20 @@ from pathlib import Path
 
 import psutil
 
-from . import foreground, templates, winproc
-from .custom_controller import CustomController
+from ..custom import templates
+from ..custom.controller import CustomController
+from ..win import foreground, winproc
+from ..win.procutil import clean_env, default_cwd, kill_all, tree
+from ..win.winproc import AttachedProcess
 from .logs import LogStore
 from .models import HISTORY_LEN, Program, ProgramIn
-from .procutil import clean_env, default_cwd, kill_all, tree
 from .settings import ensure_settings_file, load_settings
-from .winproc import AttachedProcess
 
 
 def default_home() -> Path:
-    # 既定はリポジトリ直下の data/(src/noct_launch/manager.py の2つ上がリポジトリ)
+    # 既定はリポジトリ直下の data/(src/noct_launch/core/manager.py の3つ上がリポジトリ)
     return Path(
-        os.environ.get("NOCT_LAUNCH_HOME", Path(__file__).resolve().parents[2] / "data")
+        os.environ.get("NOCT_LAUNCH_HOME", Path(__file__).resolve().parents[3] / "data")
     )
 
 

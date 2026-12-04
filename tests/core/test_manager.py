@@ -1,5 +1,6 @@
+"""Manager(core/manager.py)のテスト: 保存と並び順、CLI の起動・停止・計測、id の変更、再接続。"""
+
 import json
-import os
 import subprocess
 import sys
 import time
@@ -7,11 +8,22 @@ from pathlib import Path
 
 import psutil
 import pytest
-from conftest import BREAKABLE, EXIT0, EXIT3, PY, SLEEPER, TREE, prog, wait_until
+from helpers import (
+    BREAKABLE,
+    EXIT0,
+    EXIT3,
+    PY,
+    SLEEPER,
+    TREE,
+    custom_prog,
+    prog,
+    wait_until,
+)
 
-from noct_launch import manager
-from noct_launch.manager import Manager
-from noct_launch.procutil import clean_env, default_cwd
+from noct_launch.core import manager
+from noct_launch.core.manager import Manager
+
+# ---- 保存と並び順 ------------------------------------------------------------
 
 
 def test_crud_persists(tmp_path):
@@ -126,6 +138,9 @@ def test_load_repairs_bad_order(tmp_path, orders, expected):
     assert _names(tmp_path) == expected
 
 
+# ---- CLI の起動・停止・計測 ----------------------------------------------
+
+
 def test_start_stop(mgr):
     """起動・停止で状態とプロセスの実体が一致し、実行中の二重起動を拒否すること。"""
     p = mgr.create(prog(SLEEPER))
@@ -187,43 +202,21 @@ def test_log_captures_output(mgr):
     assert "===== start" in mgr.read_log(p.id)
 
 
-@pytest.fixture
-def own_venv(monkeypatch, tmp_path):
-    """`uv run` で起動したのと同じ状態を作り、(venv, Scripts, 無関係なパス) を返す。"""
-    venv = tmp_path / "venv"
-    scripts = venv / "Scripts"
-    other = str(tmp_path / "other")
-    monkeypatch.setattr(sys, "prefix", str(venv))
-    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
-    monkeypatch.setenv("VIRTUAL_ENV", str(venv))
-    # 表記ゆれ(大文字・末尾の区切り)があっても取り除けること
-    monkeypatch.setenv(
-        "PATH", os.pathsep.join([str(scripts).upper() + "\\", other, str(scripts)])
+def test_each_start_writes_new_log_file(mgr, monkeypatch):
+    """ログを起動ごとのファイルに分け、前回の実行のログを上書きしないこと。"""
+    stamps = iter(["2026-01-01_000001", "2026-01-01_000002"])
+    orig = mgr.logs.path
+    monkeypatch.setattr(
+        mgr.logs, "path", lambda pid, s=None: orig(pid, s or next(stamps))
     )
-    return str(venv), str(scripts), other
-
-
-def test_clean_env_removes_own_venv(own_venv):
-    """ランチャーの venv の設定が子に漏れて、
-    子の python や uv が誤った venv を使うのを防ぐ。
-    """
-    _, _, other = own_venv
-    env = clean_env()
-    assert "VIRTUAL_ENV" not in env
-    assert env["PATH"] == other
-    assert "VIRTUAL_ENV" in os.environ  # ランチャー自身の環境は変えない
-
-
-def test_clean_env_keeps_other_virtual_env(own_venv, monkeypatch, tmp_path):
-    """ランチャーと無関係な VIRTUAL_ENV まで消してしまわないこと。"""
-    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "another"))
-    assert clean_env()["VIRTUAL_ENV"] == str(tmp_path / "another")
-
-
-def test_clean_env_outside_venv_is_unchanged(own_venv, monkeypatch):
-    """venv の外で動かしたときは、環境変数に手を加えないこと。"""
-    monkeypatch.setattr(sys, "base_prefix", sys.prefix)
-    assert clean_env() == dict(os.environ)
+    p = mgr.create(prog(EXIT0))
+    for _ in range(2):
+        mgr.start(p.id)
+        wait_until(lambda: mgr.status(p.id)["state"] != "running")
+    files = sorted(f.name for f in mgr.logs.dir.glob(f"{p.id}.*.log"))
+    assert files == [f"{p.id}.2026-01-01_000001.log", f"{p.id}.2026-01-01_000002.log"]
+    # 起動行にもコマンド文字列(print('bye'))が出るので、行全体の一致で数える
+    assert mgr.read_log(p.id).splitlines().count("bye") == 2
 
 
 def test_started_program_env_has_no_own_venv(mgr, own_venv):
@@ -296,54 +289,98 @@ def test_cwd_defaults_to_command_parent(mgr):
     assert f"cwd={Path(sys.executable).parent}" in log
 
 
-def test_default_cwd_helper(tmp_path):
-    """フォルダを確定できないコマンド(PATH 検索や存在しないパス)では、
-    作業フォルダを推測しないこと。
+# ---- id の重複・変更と種類の変更 ------------------------------------------
+
+
+def test_duplicate_id_rejected(tmp_path):
+    """同じ id の項目ができてログや状態が混ざるのを防ぐ。手で書かれた大文字の id とも、
+    大文字小文字を無視して重複を判定すること(Windows のファイル名と同じ扱い)。
     """
-    assert default_cwd(f'"{sys.executable}" -x') == str(Path(sys.executable).parent)
-    assert default_cwd("python x.py") is None
-    assert default_cwd(str(tmp_path / "nope" / "a.exe")) is None
-
-
-def test_log_decodes_mixed_utf8_and_oem(mgr):
-    """UTF-8 と OEM コードページの行が混在しても、どちらも文字化けせず読めること。"""
-    p = mgr.create(prog(EXIT0))
-    path = mgr.logs.path(p.id)
-    oem = "cp" + str(__import__("ctypes").windll.kernel32.GetOEMCP())
-    # 自前の UTF-8 の行と、cmd.exe のような OEM コードページの行が混在するログ
-    path.write_bytes(
-        "日本語utf8\n".encode() + "指定されたパス".encode(oem, "replace") + b"\n"
+    (tmp_path / "programs.json").write_text(
+        json.dumps([{"id": "Web", "name": "w", "command": "x"}]), encoding="utf-8"
     )
-    assert (
-        mgr.read_log(p.id)
-        == "日本語utf8\n" + "指定されたパス".encode(oem, "replace").decode(oem) + "\n"
+    m = Manager(tmp_path)
+    with pytest.raises(RuntimeError, match="既に使われて"):
+        m.create(prog(SLEEPER, id="web"))
+    m.create(prog(SLEEPER, id="api"))
+    with pytest.raises(RuntimeError, match="既に使われて"):
+        m.create(prog(SLEEPER, id="api"))
+    assert [p.id for p in m.list()] == ["Web", "api"]
+
+
+def test_load_keeps_existing_ids(tmp_path):
+    """書式の制約を入れる前の programs.json(自動生成の id や手で書いた id)が、
+    そのまま読めて操作できること(既存の利用者の設定を壊さない)。
+    """
+    (tmp_path / "programs.json").write_text(
+        json.dumps(
+            [
+                {"id": "a1b2c3d4", "name": "old", "command": EXIT0},
+                {"id": "Hand.Written", "name": "hand", "command": EXIT0},
+            ]
+        ),
+        encoding="utf-8",
     )
+    m = Manager(tmp_path)
+    assert [p.id for p in m.list()] == ["a1b2c3d4", "Hand.Written"]
+    m.start("Hand.Written")
+    wait_until(lambda: m.status("Hand.Written")["state"] == "exited")
+    assert "bye" in m.read_log("Hand.Written")
 
 
-def test_log_spans_days_and_purges_old(mgr):
-    """日をまたぐログが続けて読め、保存期間を過ぎたファイルだけが削除されること。"""
-    p = mgr.create(prog(EXIT0))
-    old = mgr.logs.path(p.id, "2000-01-01")
-    prev = mgr.logs.path(p.id, "2026-01-01")
-    old.write_bytes(b"old\n")
-    prev.write_bytes(b"prev\n")
-    mgr.logs.path(p.id).write_bytes(b"today\n")
-    # 15日前のファイルだけ期限切れにする
-    t = time.time() - 15 * 86400
-    os.utime(old, (t, t))
-    mgr.logs.purge()
-    assert not old.exists()
-    assert prev.exists()
-    assert mgr.read_log(p.id) == "prev\ntoday\n"
+def test_rename_moves_logs_and_state(tmp_path):
+    """停止中の項目の id を変えても、過去のログ・表示順・終了状態が新しい id に
+    引き継がれ、ランチャーを起動し直しても新しい id のままであること。
+    """
+    m = Manager(tmp_path)
+    a = m.create(prog(EXIT0, id="aaa", name="a"))
+    m.create(prog(SLEEPER, id="bbb", name="b"))
+    m.start(a.id)
+    wait_until(lambda: m.status(a.id)["state"] == "exited")
+
+    m.update("aaa", prog(EXIT0, id="new-a", name="a"))
+    with pytest.raises(KeyError):
+        m.get("aaa")
+    assert [p.id for p in m.list()] == ["new-a", "bbb"]
+    assert m.status("new-a")["state"] == "exited"
+    assert "bye" in m.read_log("new-a")
+    logs = [p.name for p in (tmp_path / "logs").iterdir()]
+    assert logs and all(n.startswith("new-a.") for n in logs)
+    assert [p.id for p in Manager(tmp_path).list()] == ["new-a", "bbb"]
 
 
-def test_log_strips_ansi_escapes(mgr):
-    """ブラウザのログ表示に、色指定などのエスケープシーケンスがゴミとして出ないこと。"""
-    p = mgr.create(prog(EXIT0))
-    mgr.logs.path(p.id).write_bytes(
-        b"\x1b[32m[INFO]\x1b[0m setup plugin\n\x1b]0;title\x07plain\n"
-    )
-    assert mgr.read_log(p.id) == "[INFO] setup plugin\nplain\n"
+def test_rename_rejected_while_running(mgr):
+    """実行中の子はログファイルに書き続けているので、id を変えるとログが分かれ、
+    再接続の記録とも食い違う。実行中は何も変えずに拒否すること。
+    """
+    p = mgr.create(prog(SLEEPER, id="run", name="r"))
+    mgr.start(p.id)
+    with pytest.raises(RuntimeError, match="停止してから"):
+        mgr.update(p.id, prog(SLEEPER, id="run2", name="changed"))
+    assert mgr.get("run").name == "r"
+    assert mgr.status("run")["state"] == "running"
+    assert all(f.name.startswith("run.") for f in mgr.logs.dir.iterdir())
+    mgr.stop(p.id)
+    assert mgr.update(p.id, prog(SLEEPER, id="run2", name="r")).id == "run2"
+
+
+def test_rename_to_duplicate_rejected(mgr):
+    """id の変更で別の項目と重なるのを防ぐ。大文字小文字だけの違いも重複とみなす。"""
+    mgr.create(prog(SLEEPER, id="one"))
+    mgr.create(prog(SLEEPER, id="two"))
+    with pytest.raises(RuntimeError, match="既に使われて"):
+        mgr.update("two", prog(SLEEPER, id="one"))
+    assert [p.id for p in mgr.list()] == ["one", "two"]
+
+
+def test_kind_change_rejected_while_running(mgr, env):
+    """実行中の CLI の種類を変えて、管理できないプロセスが残るのを防ぐ。"""
+    p = mgr.create(prog(SLEEPER))
+    mgr.start(p.id)
+    with pytest.raises(RuntimeError):
+        mgr.update(p.id, custom_prog(env[1], id=p.id))
+    mgr.stop(p.id)
+    assert mgr.update(p.id, custom_prog(env[1], id=p.id)).kind == "custom"
 
 
 # ---- ランチャーの終了に巻き込まない・再接続 ----------------------------------
@@ -370,8 +407,8 @@ def _start_in_other_launcher(home: Path, command: str) -> tuple[str, int]:
     code = (
         "import sys, time\n"
         "from pathlib import Path\n"
-        "from noct_launch.manager import Manager\n"
-        "from noct_launch.models import ProgramIn\n"
+        "from noct_launch.core.manager import Manager\n"
+        "from noct_launch.core.models import ProgramIn\n"
         f"m = Manager(Path({str(home)!r}))\n"
         f"p = m.create(ProgramIn(id='t', name='t', command={command!r}))\n"
         "m.start(p.id)\n"
@@ -495,30 +532,3 @@ def test_broken_runs_file_does_not_block_startup(tmp_path, data):
         data = {pid: data["__id__"]}
     _write_runs(tmp_path, data)
     assert Manager(tmp_path).status(pid)["state"] == "stopped"
-
-
-def test_log_files_are_read_in_time_order(mgr):
-    """旧形式(日付なし・日付別)と起動ごとのログが混在しても、時系列順につながって読めること。"""
-    p = mgr.create(prog(EXIT0))
-    (mgr.logs.dir / f"{p.id}.log").write_bytes(b"legacy\n")
-    mgr.logs.path(p.id, "2026-01-01_120000").write_bytes(b"run1\n")
-    mgr.logs.path(p.id, "2026-01-01").write_bytes(b"daily\n")
-    mgr.logs.path(p.id, "2026-01-02_090000").write_bytes(b"run2\n")
-    assert mgr.read_log(p.id) == "legacy\ndaily\nrun1\nrun2\n"
-
-
-def test_each_start_writes_new_log_file(mgr, monkeypatch):
-    """ログを起動ごとのファイルに分け、前回の実行のログを上書きしないこと。"""
-    stamps = iter(["2026-01-01_000001", "2026-01-01_000002"])
-    orig = mgr.logs.path
-    monkeypatch.setattr(
-        mgr.logs, "path", lambda pid, s=None: orig(pid, s or next(stamps))
-    )
-    p = mgr.create(prog(EXIT0))
-    for _ in range(2):
-        mgr.start(p.id)
-        wait_until(lambda: mgr.status(p.id)["state"] != "running")
-    files = sorted(f.name for f in mgr.logs.dir.glob(f"{p.id}.*.log"))
-    assert files == [f"{p.id}.2026-01-01_000001.log", f"{p.id}.2026-01-01_000002.log"]
-    # 起動行にもコマンド文字列(print('bye'))が出るので、行全体の一致で数える
-    assert mgr.read_log(p.id).splitlines().count("bye") == 2

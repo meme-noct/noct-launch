@@ -1,62 +1,15 @@
-"""カスタム型の項目(仮想環境など)の状態判定・操作・統計・保存形式のテスト。"""
+"""カスタム型の操作・状態・統計のモニタ(custom/controller.py)のテスト。"""
 
-import json
 import time
 from dataclasses import replace
 
 import psutil
 import pytest
-from conftest import PY, SLEEPER, new_id, prog, wait_until
-from pydantic import ValidationError
+from helpers import PY, STATS_OK, custom_prog, pyc, wait_idle, wait_until
 
-from noct_launch import custom, custom_controller, manager
-from noct_launch.manager import Manager
-from noct_launch.models import Commands, ProgramIn
-
-
-def pyc(code: str) -> str:
-    """python -c のコマンド文字列(code に " は使えない)。"""
-    return f'{PY} -c "{code}"'
-
-
-@pytest.fixture
-def env(tmp_path, monkeypatch):
-    """フラグファイルの有無を「仮想環境が動いているか」に見立てたコマンド一式。"""
-    monkeypatch.setattr(custom_controller, "WAIT_POLL_INTERVAL", 0.1)
-    flag = tmp_path / "up.flag"
-    f = repr(str(flag))
-    cmds = {
-        "start": pyc(f"open({f},'w').close(); print('started')"),
-        "stop": pyc(f"import os; os.remove({f}); print('stopped')"),
-        "status": pyc(
-            f"import os,sys; e=os.path.exists({f}); "
-            "print('Up' if e else 'Off'); sys.exit(0 if e else 1)"
-        ),
-    }
-    return flag, cmds
-
-
-def custom_prog(cmds: dict, id: str | None = None, **kw) -> ProgramIn:
-    return ProgramIn(
-        id=id or new_id(),
-        name="vm",
-        kind="custom",
-        commands=Commands(**{**cmds, **kw}),
-    )
-
-
-def wait_idle(mgr, pid):
-    """操作が終わり、「起動中」「停止中」の待ちも終わるまで待つ。"""
-    return wait_until(
-        lambda: (
-            (s := mgr.status(pid))["state"]
-            not in ("starting", "stopping", "restarting")
-            and s
-        )
-    )
-
-
-# ---- 状態 ---------------------------------------------------------------
+from noct_launch.core import manager
+from noct_launch.core.manager import Manager
+from noct_launch.core.models import Commands, ProgramIn
 
 
 def test_status_follows_exit_code(mgr, env):
@@ -108,9 +61,6 @@ def test_status_check_does_not_overlap(mgr, env):
     st.busy.add("status")  # 前回の実行がまだ終わっていない
     mgr.custom.check_status(p.id)
     assert st.state is None  # 実行されていない
-
-
-# ---- 操作 ---------------------------------------------------------------
 
 
 def test_start_runs_in_background(mgr, env):
@@ -189,12 +139,6 @@ def test_delete_does_not_touch_environment(mgr, env, tmp_path):
     mgr.delete(p.id)
     time.sleep(0.5)
     assert not (tmp_path / "stopped.txt").exists()
-
-
-# ---- 統計・ログ・ターミナル ------------------------------------------------
-
-
-STATS_OK = "import json; print(json.dumps({'cpu': '12.5%', 'mem': '1.5GiB / 8GiB'}))"
 
 
 def test_stats_are_parsed_when_monitoring(mgr, env):
@@ -304,29 +248,6 @@ def test_monitor_toggle_requires_stats_command(mgr, env):
         mgr.set_monitor(p.id, True)
 
 
-@pytest.mark.parametrize(
-    "text, expected",
-    [
-        ('{"cpu": 3, "mem": 1024}', (3.0, 1024)),
-        ('{"cpu": "0.00%", "mem": "0B / 0B"}', (0.0, 0)),
-        ('{"mem": "512 MiB", "extra": 1}', (None, 512 * 2**20)),
-        ('{"cpu": 1.5, "mem": "2kB"}', (1.5, 2000)),
-        ('\n{"cpu": 7}\nignored', (7.0, None)),
-        # 解釈できないものは無視する(表示しない)
-        ('{"cpu": true, "mem": -1}', (None, None)),
-        ('{"cpu": "abc", "mem": "1 parsec"}', (None, None)),
-        ("[1, 2]", (None, None)),
-        ("not json", (None, None)),
-        ("", (None, None)),
-    ],
-)
-def test_parse_stats(text, expected):
-    """統計コマンドの取り決め(1行目の JSON、cpu は %・mem はバイト、単位付き文字列も可)
-    どおりに読み、壊れた出力でも落ちないこと。
-    """
-    assert custom.parse_stats(text) == expected
-
-
 def test_log_command_output(mgr, env):
     """ログコマンドを設定したら、ログ画面にその出力(標準エラー出力も含む)を出すこと。"""
     _, cmds = env
@@ -357,44 +278,6 @@ def test_terminal_and_explorer(mgr, env, monkeypatch):
         mgr.open_terminal(q.id)
     with pytest.raises(RuntimeError):
         mgr.open_explorer(p.id)
-
-
-# ---- 定義と保存形式 --------------------------------------------------------
-
-
-def test_programs_json_format(tmp_path, env):
-    """kind のない旧形式は CLI として読め、保存時には種類に関係しない項目を書かないこと
-    (docs/custom-commands.md の programs.json の形式)。
-    """
-    (tmp_path / "programs.json").write_text(
-        json.dumps([{"id": "old", "name": "old", "command": "x"}]), encoding="utf-8"
-    )
-    m = Manager(tmp_path)
-    assert m.get("old").kind == "cli"
-    m.create(custom_prog(env[1]))
-    saved = json.loads((tmp_path / "programs.json").read_text(encoding="utf-8"))
-    assert saved[0]["kind"] == "cli" and "commands" not in saved[0]
-    assert saved[1]["kind"] == "custom" and "command" not in saved[1]
-    assert saved[1]["commands"]["status"] == env[1]["status"]
-    assert [p.kind for p in Manager(tmp_path).list()] == ["cli", "custom"]
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"name": "a", "command": "  "},
-        {"name": "a", "kind": "custom"},
-        {"name": "a", "kind": "custom", "commands": {}},
-        {"name": "a", "kind": "custom", "commands": {"start": "  ", "log": ""}},
-        {"name": "a", "kind": "vm", "command": "x"},
-    ],
-)
-def test_required_commands(body):
-    """CLI のコマンド、またはカスタム型のコマンド(どれか1つ)が何もない定義を、
-    何もできない項目として保存させないこと。
-    """
-    with pytest.raises(ValidationError):
-        ProgramIn(id="a", **body)  # id があっても、コマンドがないことで弾かれる
 
 
 def test_stop_command_is_optional(mgr, env):
@@ -442,14 +325,6 @@ def test_restart_needs_restart_or_stop_command(mgr, env):
     mgr.restart(only_restart.id)
     wait_idle(mgr, only_restart.id)
     assert "restarted" in mgr.read_log(only_restart.id)
-
-
-def test_any_single_command_is_enough(mgr):
-    """監視だけ・ssh を開くだけの項目のように、コマンドが1つだけの項目も登録できること。"""
-    for key in ("start", "stats", "terminal", "status", "log"):
-        assert mgr.create(
-            ProgramIn(id=key, name=key, kind="custom", commands=Commands(**{key: "x"}))
-        ).commands
 
 
 def test_start_without_command_is_refused(mgr, env):
@@ -536,16 +411,6 @@ def test_monitor_without_status_is_manual(mgr, env):
     assert st["cpu"] == 12.5
 
 
-def test_kind_change_rejected_while_running(mgr, env):
-    """実行中の CLI の種類を変えて、管理できないプロセスが残るのを防ぐ。"""
-    p = mgr.create(prog(SLEEPER))
-    mgr.start(p.id)
-    with pytest.raises(RuntimeError):
-        mgr.update(p.id, custom_prog(env[1], id=p.id))
-    mgr.stop(p.id)
-    assert mgr.update(p.id, custom_prog(env[1], id=p.id)).kind == "custom"
-
-
 def test_rename_custom_rejected_while_running(mgr, env):
     """カスタム型でも、状態コマンドで実行中と分かっている間は id を変えさせないこと。
     停止していれば変更でき、状態や操作の記録も引き継がれること。
@@ -571,3 +436,27 @@ def test_rename_custom_allowed_when_state_unknown(mgr, env):
     p = mgr.create(custom_prog(cmds, id="ns", status=""))
     assert mgr.status(p.id)["state"] == "none"
     assert mgr.update("ns", custom_prog(cmds, id="ns2", status="")).id == "ns2"
+
+
+def test_op_timeout_kills_hung_operation(tmp_path):
+    """設定した op_timeout を過ぎた起動コマンドが打ち切られ、
+    失敗として一覧に出て、固まったプロセスが残らないこと。
+    """
+    (tmp_path / "settings.toml").write_text(
+        "[custom]\nop_timeout = 0.5\n", encoding="utf-8"
+    )
+    m = Manager(tmp_path)
+    hang = f'{PY} -c "import time; time.sleep(60)"'
+    ok = f'{PY} -c "pass"'
+    p = m.create(
+        ProgramIn(
+            id="vm",
+            name="vm",
+            kind="custom",
+            commands=Commands(start=hang, stop=ok, status=ok),
+        )
+    )
+    m.start(p.id)
+    st = wait_until(lambda: (s := m.status(p.id))["busy"] is False and s, timeout=10)
+    assert "タイムアウト" in st["error"]
+    assert "強制終了" in m.read_log(p.id)

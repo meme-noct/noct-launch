@@ -10,7 +10,7 @@
 | カスタム型のコマンド・状態・統計・`programs.json` の形式・ID の書式 | [custom-commands.md](custom-commands.md) |
 | `settings.toml`(タイムアウト・取得間隔) | [settings.md](settings.md) |
 | テンプレートの形式 | [custom-templates.md](custom-templates.md) |
-| 既定のテンプレート(Hyper-V・docker の各コマンドと注釈) | `src/noct_launch/default_templates.toml` |
+| 既定のテンプレート(Hyper-V・docker の各コマンドと注釈) | `src/noct_launch/custom/default_templates.toml` |
 | プロセス制御・コンソールまわりの細かい事情 | 該当コードのコメント |
 
 ## 概要とスコープ
@@ -87,7 +87,7 @@ Windows 専用のランチャー。常駐 CLI プログラムに加えて、仮�
 ## 項目の ID
 
 - 登録時に利用者が入力する(必須。自動生成しない)。後から変えにくいものを勝手に決めないため。ログのファイル名が見分けやすくなる。
-- 書式は [custom-commands.md](custom-commands.md)。予約名は、Windows のデバイス名(ファイル名にできない)と、並べ替え API のパスと重なる `order`。理由はコードコメントを参照(`models.py`)。
+- 書式は [custom-commands.md](custom-commands.md)。予約名は、Windows のデバイス名(ファイル名にできない)と、並べ替え API のパスと重なる `order`。理由はコードコメントを参照(`core/models.py`)。
 - 既存の `programs.json` の ID は、書式を確かめずにそのまま読み込む。
 - 登録後も変更できる(ログファイルも付け替える)。危険な操作なので、編集画面に注意書きを出し、変更時に確認を取る。
   - 実行中(状態が「実行中」「起動中」「停止中」「再起動中」、または操作の実行中)はサーバー側でも拒否する。

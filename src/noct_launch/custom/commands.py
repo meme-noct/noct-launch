@@ -14,8 +14,8 @@ import subprocess
 import threading
 from dataclasses import dataclass, field
 
-from .models import HISTORY_LEN
-from .procutil import kill_tree
+from ..core.models import HISTORY_LEN
+from ..win.procutil import kill_tree
 
 DETAIL_MAX = 80  # 一覧に出す、状態コマンドの出力1行目の最大文字数
 

@@ -1,13 +1,13 @@
-"""アプリ全体の設定(settings.toml)の読み込みと、設定値が動作に効くことのテスト。"""
+"""アプリ全体の設定(core/settings.py)のテスト: settings.toml の読み込みと雛形の自動生成。"""
 
 import logging
+import re
+import tomllib
 
 import pytest
-from conftest import PY, wait_until
 
-from noct_launch.manager import Manager
-from noct_launch.models import Commands, ProgramIn
-from noct_launch.settings import Settings, load_settings
+from noct_launch.core.manager import Manager
+from noct_launch.core.settings import Settings, ensure_settings_file, load_settings
 
 
 def test_defaults_without_file(tmp_path):
@@ -98,25 +98,38 @@ def test_manager_reads_settings_from_home(tmp_path):
     assert Manager(tmp_path / "other").custom.settings.op_timeout == 180.0
 
 
-def test_op_timeout_kills_hung_operation(tmp_path):
-    """設定した op_timeout を過ぎた起動コマンドが打ち切られ、
-    失敗として一覧に出て、固まったプロセスが残らないこと。
+# ---- 雛形の自動生成 ----------------------------------------------------------
+
+
+def test_settings_file_is_generated_once(tmp_path):
+    """settings.toml がなければ雛形を作り、その雛形は既定値のまま読めること。
+    あるファイル(空でも、利用者が書いた内容でも)には触れないこと。
     """
-    (tmp_path / "settings.toml").write_text(
-        "[custom]\nop_timeout = 0.5\n", encoding="utf-8"
-    )
-    m = Manager(tmp_path)
-    hang = f'{PY} -c "import time; time.sleep(60)"'
-    ok = f'{PY} -c "pass"'
-    p = m.create(
-        ProgramIn(
-            id="vm",
-            name="vm",
-            kind="custom",
-            commands=Commands(start=hang, stop=ok, status=ok),
-        )
-    )
-    m.start(p.id)
-    st = wait_until(lambda: (s := m.status(p.id))["busy"] is False and s, timeout=10)
-    assert "タイムアウト" in st["error"]
-    assert "強制終了" in m.read_log(p.id)
+    f = tmp_path / "settings.toml"
+    ensure_settings_file(f)
+    assert load_settings(f) == Settings()
+    data = tomllib.loads(f.read_text(encoding="utf-8"))
+    assert data == {"custom": {}}  # 値はすべてコメントアウト
+    f.write_text("", encoding="utf-8")
+    ensure_settings_file(f)
+    assert f.read_text(encoding="utf-8") == ""
+    f.write_text("[custom]\nop_timeout = 7\n", encoding="utf-8")
+    ensure_settings_file(f)
+    assert load_settings(f).op_timeout == 7
+
+
+def test_settings_template_documents_defaults():
+    """雛形に書いた既定値が、Settings の既定値と一致していること(食い違い防止)。"""
+    from noct_launch.core.settings import settings_template
+
+    text = settings_template()
+    for key, v in Settings().__dict__.items():
+        assert re.search(rf"^# {key} = {v:g}$", text, re.MULTILINE), key
+
+
+def test_manager_creates_settings_file(tmp_path):
+    """Manager の起動でデータフォルダに settings.toml が作られること。"""
+    from noct_launch.core.manager import Manager
+
+    Manager(tmp_path)
+    assert (tmp_path / "settings.toml").exists()

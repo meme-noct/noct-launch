@@ -11,7 +11,7 @@ import uvicorn
 from PIL import Image, ImageDraw
 
 from .app import login_url
-from .manager import default_home
+from .core.manager import default_home
 from .opener import open_when_ready
 
 MUTEX_NAME = "Local\\noct-launch-tray"

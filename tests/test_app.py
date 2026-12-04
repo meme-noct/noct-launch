@@ -1,6 +1,9 @@
+"""Web API(app.py)のテスト: 認証・Host / Origin のチェック・各エンドポイント。"""
+
+import psutil
 import pytest
-from conftest import SLEEPER
 from fastapi.testclient import TestClient
+from helpers import SLEEPER
 
 from noct_launch.app import TOKEN, app
 
@@ -178,7 +181,6 @@ def test_shutdown_leaves_programs_running(tmp_path, monkeypatch):
     """ランチャー(アプリ)を終了しても、起動中のプログラムを止めないこと。
     次に起動したランチャーが同じプロセスを引き継げること。
     """
-    import psutil
 
     monkeypatch.setenv("NOCT_LAUNCH_HOME", str(tmp_path))
     with TestClient(app, base_url="http://127.0.0.1") as c:
@@ -235,3 +237,21 @@ def test_custom_program_via_api(client):
     assert r.status_code == 409
     # カスタム型にフォルダを開く操作はない
     assert client.post(f"/api/programs/{p['id']}/open-explorer").status_code == 409
+
+
+def test_ids_via_api(tmp_path, monkeypatch):
+    """UI が使う API で、id の誤りが原因の分かるエラー(書式は 422、重複は 409)になり、
+    id を変えたときは新しい id の項目が返ること。
+    """
+    monkeypatch.setenv("NOCT_LAUNCH_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        c.get(f"/?token={TOKEN}")
+        body = {"name": "x", "command": "x"}
+        assert c.post("/api/programs", json=body).status_code == 422  # id は必須
+        r = c.post("/api/programs", json={**body, "id": "Bad"})
+        assert r.status_code == 422 and "小文字" in r.text
+        assert c.post("/api/programs", json={**body, "id": "x"}).status_code == 201
+        assert c.post("/api/programs", json={**body, "id": "x"}).status_code == 409
+        r = c.put("/api/programs/x", json={**body, "id": "y"})
+        assert r.status_code == 200 and r.json()["id"] == "y"
+        assert c.post("/api/programs/x/start").status_code == 404

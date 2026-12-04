@@ -1,0 +1,90 @@
+"""項目の定義(core/models.py)のテスト: id の書式、必須のコマンド、programs.json の形式。"""
+
+import json
+
+import pytest
+from helpers import SLEEPER, custom_prog, prog
+from pydantic import ValidationError
+
+from noct_launch.core.manager import Manager
+from noct_launch.core.models import Commands, ProgramIn
+
+
+@pytest.mark.parametrize(
+    "good", ["a", "web_api-2", "_x", "0", "a" * 32, "con1", "com10"]
+)
+def test_valid_ids(good):
+    """ログのファイル名として問題のない id は、通常どおり登録できること。"""
+    assert prog(SLEEPER, id=good).id == good
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "Api",  # 大文字(Windows ではファイル名の大文字小文字が区別されず、ログが混ざる)
+        "a.b",
+        "a/b",
+        "a b",
+        "あ",
+        "-a",  # コマンドのオプションと紛らわしい
+        "a" * 33,
+        # Windows の予約デバイス名(拡張子を付けてもファイル名にできない)
+        "con",
+        "nul",
+        "prn",
+        "aux",
+        "com1",
+        "lpt9",
+        "com0",
+        # PUT /api/programs/order(並べ替え)と重なり、編集できなくなる
+        "order",
+    ],
+)
+def test_invalid_ids_rejected(bad):
+    """ログのファイル名や API のパスにしたときに壊れる id を、登録時に弾くこと。"""
+    with pytest.raises(ValidationError):
+        prog(SLEEPER, id=bad)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": "a", "command": "  "},
+        {"name": "a", "kind": "custom"},
+        {"name": "a", "kind": "custom", "commands": {}},
+        {"name": "a", "kind": "custom", "commands": {"start": "  ", "log": ""}},
+        {"name": "a", "kind": "vm", "command": "x"},
+    ],
+)
+def test_required_commands(body):
+    """CLI のコマンド、またはカスタム型のコマンド(どれか1つ)が何もない定義を、
+    何もできない項目として保存させないこと。
+    """
+    with pytest.raises(ValidationError):
+        ProgramIn(id="a", **body)  # id があっても、コマンドがないことで弾かれる
+
+
+def test_any_single_command_is_enough(mgr):
+    """監視だけ・ssh を開くだけの項目のように、コマンドが1つだけの項目も登録できること。"""
+    for key in ("start", "stats", "terminal", "status", "log"):
+        assert mgr.create(
+            ProgramIn(id=key, name=key, kind="custom", commands=Commands(**{key: "x"}))
+        ).commands
+
+
+def test_programs_json_format(tmp_path, env):
+    """kind のない旧形式は CLI として読め、保存時には種類に関係しない項目を書かないこと
+    (docs/custom-commands.md の programs.json の形式)。
+    """
+    (tmp_path / "programs.json").write_text(
+        json.dumps([{"id": "old", "name": "old", "command": "x"}]), encoding="utf-8"
+    )
+    m = Manager(tmp_path)
+    assert m.get("old").kind == "cli"
+    m.create(custom_prog(env[1]))
+    saved = json.loads((tmp_path / "programs.json").read_text(encoding="utf-8"))
+    assert saved[0]["kind"] == "cli" and "commands" not in saved[0]
+    assert saved[1]["kind"] == "custom" and "command" not in saved[1]
+    assert saved[1]["commands"]["status"] == env[1]["status"]
+    assert [p.kind for p in Manager(tmp_path).list()] == ["cli", "custom"]

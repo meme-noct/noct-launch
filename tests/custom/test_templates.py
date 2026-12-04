@@ -1,4 +1,4 @@
-"""カスタム型のテンプレート(custom-templates.toml)と、settings.toml の自動生成のテスト。"""
+"""カスタム型のテンプレート(custom/templates.py、custom-templates.toml)のテスト。"""
 
 import logging
 import re
@@ -9,8 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from noct_launch.app import TOKEN, app
-from noct_launch.settings import Settings, ensure_settings_file, load_settings
-from noct_launch.templates import USE_RE, ensure_user_file, load_templates
+from noct_launch.core.manager import Manager
+from noct_launch.custom.templates import USE_RE, ensure_user_file, load_templates
 
 MINIMAL = """
 [[template]]
@@ -24,7 +24,6 @@ label = "自作"
 """
 
 
-# 同梱の既定テンプレートの id と、UI に出る順序
 DEFAULT_IDS = ["docker-desktop", "docker-on-any-wsl", "hyperv"]
 
 
@@ -214,23 +213,6 @@ def test_api_templates_rereads_file_each_time(client, tmp_path):
     assert r["warnings"] == []
 
 
-def test_settings_file_is_generated_once(tmp_path):
-    """settings.toml がなければ雛形を作り、その雛形は既定値のまま読めること。
-    あるファイル(空でも、利用者が書いた内容でも)には触れないこと。
-    """
-    f = tmp_path / "settings.toml"
-    ensure_settings_file(f)
-    assert load_settings(f) == Settings()
-    data = tomllib.loads(f.read_text(encoding="utf-8"))
-    assert data == {"custom": {}}  # 値はすべてコメントアウト
-    f.write_text("", encoding="utf-8")
-    ensure_settings_file(f)
-    assert f.read_text(encoding="utf-8") == ""
-    f.write_text("[custom]\nop_timeout = 7\n", encoding="utf-8")
-    ensure_settings_file(f)
-    assert load_settings(f).op_timeout == 7
-
-
 def test_user_file_is_generated_commented_out(tmp_path):
     """custom-templates.toml がなければ、既定をコメントアウトしたコピーを作ること。
     コメントのままなら何も上書きせず(既定の更新に追従できる)、# を外せばそのまま
@@ -258,24 +240,6 @@ def test_user_file_is_generated_commented_out(tmp_path):
 
 def test_manager_creates_templates_file(tmp_path):
     """Manager の起動でデータフォルダに custom-templates.toml が作られること。"""
-    from noct_launch.manager import Manager
 
     Manager(tmp_path)
     assert (tmp_path / "custom-templates.toml").exists()
-
-
-def test_settings_template_documents_defaults():
-    """雛形に書いた既定値が、Settings の既定値と一致していること(食い違い防止)。"""
-    from noct_launch.settings import settings_template
-
-    text = settings_template()
-    for key, v in Settings().__dict__.items():
-        assert re.search(rf"^# {key} = {v:g}$", text, re.MULTILINE), key
-
-
-def test_manager_creates_settings_file(tmp_path):
-    """Manager の起動でデータフォルダに settings.toml が作られること。"""
-    from noct_launch.manager import Manager
-
-    Manager(tmp_path)
-    assert (tmp_path / "settings.toml").exists()

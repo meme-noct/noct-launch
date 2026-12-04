@@ -16,9 +16,9 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel
 
-from .manager import Manager
-from .models import ProgramIn
-from .templates import load_templates
+from .core.manager import Manager
+from .core.models import ProgramIn
+from .custom.templates import load_templates
 
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}

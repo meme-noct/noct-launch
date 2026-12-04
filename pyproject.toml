@@ -23,6 +23,8 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# サブフォルダ(tests/core など)のテストからも helpers を import できるように
+pythonpath = ["tests"]
 
 [project.scripts]
 noct-launch = "noct_launch.__main__:main"

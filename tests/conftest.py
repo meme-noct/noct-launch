@@ -1,31 +1,14 @@
-import itertools
+"""テスト全体で使うフィクスチャ。共有の定数と補助関数は helpers.py。"""
+
+import os
 import sys
-import time
 
 import pytest
+from helpers import pyc
 
-from noct_launch import manager
-from noct_launch.manager import Manager
-from noct_launch.models import ProgramIn
-
-PY = f'"{sys.executable}"'
-
-# Commands used as managed programs. Kept on one line (no newlines in cmdline).
-SLEEPER = f'{PY} -c "import time; [time.sleep(1) for _ in iter(int, 1)]"'
-TREE = (
-    f'{PY} -c "import subprocess,sys,time; '
-    f"subprocess.Popen([sys.executable,'-c','import time; time.sleep(600)']); "
-    f"print('hello', flush=True); time.sleep(600)\""
-)
-EXIT0 = f"{PY} -c \"print('bye')\""
-EXIT3 = f'{PY} -c "import sys; sys.exit(3)"'
-# CTRL_BREAK を受けたら印を出して正常終了する(穏やかな停止が届いたかの確認用)
-BREAKABLE = (
-    f'{PY} -c "import signal,sys,time; '
-    f"signal.signal(signal.SIGBREAK, lambda *a: (print('got break', flush=True), "
-    f"sys.exit(0))); print('ready', flush=True); "
-    f'[time.sleep(0.1) for _ in iter(int, 1)]"'
-)
+from noct_launch.core import manager
+from noct_launch.core.manager import Manager
+from noct_launch.custom import controller
 
 
 @pytest.fixture(autouse=True)
@@ -36,30 +19,41 @@ def _short_stop_timeout(monkeypatch):
     monkeypatch.setattr(manager, "STOP_TIMEOUT", 0.5)
 
 
-_ids = itertools.count()
-
-
-def new_id() -> str:
-    """テスト用の重複しない id(id は必須で、利用者が決めるもののため)。"""
-    return f"t{next(_ids)}"
-
-
-def prog(command: str, **kw) -> ProgramIn:
-    kw.setdefault("id", new_id())
-    return ProgramIn(name=kw.pop("name", "t"), command=command, **kw)
-
-
-def wait_until(pred, timeout: float = 10.0, interval: float = 0.1):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if v := pred():
-            return v
-        time.sleep(interval)
-    raise AssertionError("condition not met in time")
-
-
 @pytest.fixture
 def mgr(tmp_path):
     m = Manager(tmp_path)
     yield m
     m.stop_all()
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    """フラグファイルの有無を「仮想環境が動いているか」に見立てたコマンド一式。"""
+    monkeypatch.setattr(controller, "WAIT_POLL_INTERVAL", 0.1)
+    flag = tmp_path / "up.flag"
+    f = repr(str(flag))
+    cmds = {
+        "start": pyc(f"open({f},'w').close(); print('started')"),
+        "stop": pyc(f"import os; os.remove({f}); print('stopped')"),
+        "status": pyc(
+            f"import os,sys; e=os.path.exists({f}); "
+            "print('Up' if e else 'Off'); sys.exit(0 if e else 1)"
+        ),
+    }
+    return flag, cmds
+
+
+@pytest.fixture
+def own_venv(monkeypatch, tmp_path):
+    """`uv run` で起動したのと同じ状態を作り、(venv, Scripts, 無関係なパス) を返す。"""
+    venv = tmp_path / "venv"
+    scripts = venv / "Scripts"
+    other = str(tmp_path / "other")
+    monkeypatch.setattr(sys, "prefix", str(venv))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
+    monkeypatch.setenv("VIRTUAL_ENV", str(venv))
+    # 表記ゆれ(大文字・末尾の区切り)があっても取り除けること
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join([str(scripts).upper() + "\\", other, str(scripts)])
+    )
+    return str(venv), str(scripts), other

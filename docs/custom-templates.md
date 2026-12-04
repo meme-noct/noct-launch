@@ -6,7 +6,7 @@
 
 ## 置き場所と読み込み
 
-- デフォルトテンプレート: `src/noct_launch/default_templates.toml`。書き換えないでください。
+- デフォルトテンプレート: `src/noct_launch/custom/default_templates.toml`。書き換えないでください。
 - ユーザーテンプレート: `data/custom-templates.toml`(`NOCT_LAUNCH_HOME` を設定している場合は、そのフォルダの `custom-templates.toml`)。
 - 追加・編集画面を開くたびにリロードされます。ランチャーの再起動は不要です。
 - 不正なものがあっても、そのテンプレートだけを無視して続行します。

@@ -11,12 +11,12 @@ import threading
 import time
 from collections.abc import Callable
 
-from . import custom
-from .custom import CustomState
-from .logs import LogStore, decode_output
-from .models import Program
-from .procutil import clean_env, default_cwd, kill_tree
-from .settings import Settings
+from ..core.logs import LogStore, decode_output
+from ..core.models import Program
+from ..core.settings import Settings
+from ..win.procutil import clean_env, default_cwd, kill_tree
+from . import commands
+from .commands import CustomState
 
 # 操作のコマンドを起動できなかったときの印(Windows の終了コードは
 # 符号なしなので、負の値と重ならない)
@@ -193,7 +193,7 @@ class CustomController:
                 return None
             st.busy.add(kind)
         try:
-            code, out = custom.run_capture(
+            code, out = commands.run_capture(
                 command,
                 clean_env(),
                 default_cwd(command),
@@ -225,7 +225,7 @@ class CustomController:
                 "unknown" if code is None else ("running" if code == 0 else "stopped")
             )
             with st.lock:
-                st.state, st.detail = state, custom.first_line(text)
+                st.state, st.detail = state, commands.first_line(text)
                 if st.waiting and st.waiting[0] == state:
                     st.waiting = None
         self._check_monitor(prog, st)
@@ -260,7 +260,7 @@ class CustomController:
             if r is None:  # 前回の統計コマンドがまだ終わっていない
                 return
             if r[0] == 0:
-                cpu, mem = custom.parse_stats(r[1])
+                cpu, mem = commands.parse_stats(r[1])
         got = cpu is not None or mem is not None
         with st.lock:
             if got:

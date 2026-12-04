@@ -15,7 +15,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from .models import COMMAND_KEYS
+from ..core.models import COMMAND_KEYS
 
 DEFAULT_FILE = Path(__file__).parent / "default_templates.toml"
 
