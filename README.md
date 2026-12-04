@@ -60,9 +60,12 @@ op_timeout = 300   # 起動・停止・再起動コマンドのタイムアウ�
 
 ```powershell
 uv run pytest -q          # テスト(実際にプロセスを起動するので Windows 専用)
+npm test                  # UI の JS のテスト(Node 22 以上。npm install は不要)
 uv run ruff check .       # Lint(--fix で自動修正)
 uv run ruff format .      # 整形
 ```
+
+UI は素の JS(ES modules)で、ビルドは不要です。Node はテストにだけ使い、ランチャーの実行には要りません。
 
 ## 注意
 

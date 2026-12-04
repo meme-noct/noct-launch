@@ -29,6 +29,11 @@ Windows 専用のランチャー。常駐 CLI プログラムに加えて、仮�
 ## 技術・環境
 
 - Python(uv / pytest / ruff)、FastAPI、素の JS(ビルド不要)。Windows 11。
+- UI の JS は ES modules に分け、ブラウザがそのまま読み込む(バンドラーは使わない)。
+  - DOM に触らないロジックは `static/ui.js` に集め、Node 組み込みのテストランナー(`node --test`)でテストする。
+  - npm の依存は持たない(`package.json` はテストのコマンドと Node のバージョンだけ)。
+  - Node は開発時のテストにだけ使い、ランチャーの実行には要らない。
+  - JS のテストは pytest と別のコマンドにして、pytest は Node なしで動くようにする。
 - ランチャーは通常権限で動かす(管理者では動かさない)。
 - データは `data/`(`NOCT_LAUNCH_HOME` で変更できる)。
 

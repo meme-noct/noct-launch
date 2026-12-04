@@ -29,11 +29,38 @@ def test_index(client):
     assert r.status_code == 200 and "noct-launch" in r.text
 
 
+def test_static_js(client):
+    """UI の JS が module script として読み込める形で配信されること。
+
+    Windows の mimetypes 任せだと .js が text/plain になる環境があり、その場合
+    ブラウザが module script の読み込みを拒んで UI がまったく動かなくなる。
+    index.html が読み込む JS が、すべて配信対象に入っていることも確かめる。
+    """
+    html = client.get("/").text
+    for name in ("main.js", "ui.js"):
+        r = client.get(f"/static/{name}")
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("text/javascript")
+    assert 'src="/static/main.js"' in html
+    # main.js が import する ui.js も(相対パスで)同じ場所にある
+    assert "from './ui.js'" in client.get("/static/main.js").text
+
+
+def test_static_js_rejects_other_files(client):
+    """JS の配信口から static 以外のファイル(ソースや data)を読まれないこと。
+
+    Windows ではバックスラッシュ(%5C)もパスの区切りになるため、名前の一覧と照合して防ぐ。
+    """
+    for name in ("index.html", "..%5Capp.py", "..%5C__init__.py", "nope.js"):
+        assert client.get(f"/static/{name}").status_code == 404
+
+
 def test_requires_token(anon):
     """127.0.0.1 に届く者なら誰でも任意のコマンドを実行できる状態を防ぐため、
     トークンなし・誤ったトークンでは UI も API も使えないこと。
     """
     assert anon.get("/").status_code == 401
+    assert anon.get("/static/main.js").status_code == 401
     assert anon.get("/api/programs").status_code == 401
     r = anon.post("/api/programs", json={"id": "x", "name": "x", "command": "x"})
     assert r.status_code == 401

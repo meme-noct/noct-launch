@@ -1,0 +1,12 @@
+{
+  "name": "noct-launch-ui-tests",
+  "private": true,
+  "type": "module",
+  "description": "UI の JS のテスト用(依存なし。ランチャーの実行には不要)",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\""
+  }
+}

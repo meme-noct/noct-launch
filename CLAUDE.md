@@ -8,6 +8,7 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 
 - 起動: `uv run noct-launch`(http://127.0.0.1:29831/ が開く。`--port N` でポート変更、`--no-browser` でブラウザを開かない)
 - テスト: `uv run pytest -q`。実際にプロセスを起動するので Windows 上でしか動かない。
+- JS のテスト: `npm test`(Node 22 以上。npm の依存はないので `npm install` は不要)。pytest とは別に実行する。
 - Lint / 整形: `uv run ruff check .` と `uv run ruff format .`(dev 依存。`--fix` で自動修正)
 - データ: `<repo>/data`(環境変数 `NOCT_LAUNCH_HOME` で変更)。ファイルの一覧は `docs/design.md`。
 ## 構成
@@ -19,7 +20,10 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
   - `__main__.py`: コンソール版の入口(`noct-launch`)。uvicorn には `"noct_launch.app:app"` を文字列で渡している。
   - `tray.py`: タスクトレイ常駐版(`noct-launch-tray`、gui-scripts なのでコンソールなしで起動する。`--port N` のみ)。uvicorn をスレッドで動かし、メインスレッドは pystray。ミューテックスで二重起動を防ぐ。
   - `opener.py`: サーバーの起動を待ってブラウザを開く(2つの入口で共用)。
-  - `static/index.html`: UI のすべて。素の JS でビルド不要。`/api/programs` を2秒ごとにポーリングする。
+  - `static/`: UI。素の JS の ES modules で、ビルド不要(`app.py` が `/static/*.js` として配る)。
+    - `index.html`: マークアップと CSS。
+    - `main.js`: DOM の配線と描画。`/api/programs` を2秒ごとにポーリングする。
+    - `ui.js`: DOM に触らないロジック(ボタンの可否、カードの HTML、テンプレートの展開など)。テストはここに寄せる。
 - `core/`
   - `manager.py`: 中核。項目の保存・読み込み(`programs.json`)、`runs.json` による再接続、CLI のプロセスの起動・停止と CPU・メモリの計測、種類(CLI / カスタム型)ごとの処理の振り分け。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中のプログラムを2秒ごとに計測する。
   - `models.py`: 項目の定義(`Program` / `ProgramIn` / `Commands`)と ID の検証。
@@ -40,7 +44,9 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 - 共有の定数と補助関数は `tests/helpers.py`(`from helpers import ...`)、フィクスチャは `tests/conftest.py` に置く。`conftest` から直接 import しない。
 - テストのファイル名は、フォルダが違っても重複させない(`tests/` 以下に `__init__.py` を置いていないため)。
 
-- テストを追加するときは、テスト関数の docstring に、そのテストを追加した意図を日本語で書く。何を確認するかの言い換えではなく、何を守りたいのか(防ぎたい不具合・保ちたい仕様)が分かるように書く。
+- JS のテストも同じ階層に置く(`src/noct_launch/static/ui.js` → `tests/static/ui.test.js`)。`node:test` と `node:assert` だけを使う。DOM が要るロジックは、テストを書く前に `ui.js` 側へ純粋な関数として切り出す。
+
+- テストを追加するときは、テスト関数の docstring(JS ではテストの先頭のコメント)に、そのテストを追加した意図を日本語で書く。何を確認するかの言い換えではなく、何を守りたいのか(防ぎたい不具合・保ちたい仕様)が分かるように書く。
 - テストの内容を変えたときは、docstring も合わせて直す。
 
 ## ドキュメント

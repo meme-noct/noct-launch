@@ -21,6 +21,10 @@ from .core.models import ProgramIn
 from .custom.templates import load_templates
 
 STATIC = Path(__file__).parent / "static"
+STATIC_JS = frozenset(p.name for p in STATIC.glob("*.js"))
+# UI のファイルは毎回、更新されていないかを確かめさせる(変わっていなければ 304)。
+# ランチャーを更新したあと、キャッシュに残った古い JS と新しい JS が混ざらないように
+NO_CACHE = {"Cache-Control": "no-cache"}
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
@@ -113,7 +117,8 @@ async def security_headers(request: Request, call_next):
     """全レスポンス(401 / 403 を含む)にブラウザ向けの防御ヘッダを付ける。
 
     local_only より後に登録して外側に置くことで、拒否応答にも付く。
-    Cache-Control: no-store は付けない(静的ファイルの再取得が増えるだけのため)。
+    Cache-Control: no-store は付けない(静的ファイルの再取得が増えるだけのため。
+    UI のファイルには個別に no-cache を付けて、更新の確認だけさせる)。
     """
     resp = await call_next(request)
     resp.headers.update(SECURITY_HEADERS)
@@ -169,7 +174,22 @@ def _guard(fn, pid: str):
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers=NO_CACHE)
+
+
+@app.get("/static/{name}")
+def static_js(name: str):
+    """UI の JS(ES modules)。配るのは static 直下の .js だけ。
+
+    Windows の mimetypes はレジストリを参照するので、.js が text/plain になる環境が
+    ある。module script は MIME 型を厳密に確かめて読み込みを拒むため、型を明示する。
+    名前は一覧と照合する(パスを組み立てて static の外に届かないように)。
+    """
+    if name not in STATIC_JS:
+        raise HTTPException(404)
+    return FileResponse(
+        STATIC / name, media_type="text/javascript; charset=utf-8", headers=NO_CACHE
+    )
 
 
 @app.get("/api/templates")
