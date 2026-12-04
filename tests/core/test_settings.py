@@ -29,6 +29,15 @@ def test_values_are_read_and_partial_is_ok(tmp_path):
     assert (s.check_timeout, s.transition_timeout) == (10.0, 60.0)
 
 
+def test_bom_is_accepted(tmp_path):
+    """BOM 付きの UTF-8 で保存された settings.toml も読めること。
+    BOM を付けるエディタで編集しただけで、設定がすべて黙って既定値に戻るのを防ぐ。
+    """
+    f = tmp_path / "settings.toml"
+    f.write_text("[custom]\nop_timeout = 90\n", encoding="utf-8-sig")
+    assert load_settings(f).op_timeout == 90.0
+
+
 @pytest.mark.parametrize(
     "text",
     [

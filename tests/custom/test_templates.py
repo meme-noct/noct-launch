@@ -113,6 +113,17 @@ label = "上書き"
     assert docker["commands"]["start"] == "mine" and docker["commands"]["stop"] == ""
 
 
+def test_user_file_with_bom_is_read(tmp_path):
+    """BOM 付きの UTF-8 で保存された利用者のファイルも読めること。
+    BOM を付けるエディタで編集しただけで、自作のテンプレートが丸ごと無視されるのを防ぐ。
+    """
+    f = tmp_path / "c.toml"
+    f.write_text(MINIMAL, encoding="utf-8-sig")
+    templates, warnings = load_templates(f)
+    assert warnings == []
+    assert _by_id(templates)["mine"]["label"] == "自作"
+
+
 def test_broken_user_file_keeps_defaults(tmp_path, caplog):
     """利用者のファイルが TOML として壊れていても、既定は使え、警告が出ること。
     手書きのファイルの typo でテンプレート機能全体が使えなくなるのを防ぐ。

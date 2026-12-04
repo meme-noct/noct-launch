@@ -308,6 +308,18 @@ def test_duplicate_id_rejected(tmp_path):
     assert [p.id for p in m.list()] == ["Web", "api"]
 
 
+def test_load_accepts_bom(tmp_path):
+    """BOM 付きの UTF-8 で保存された programs.json も読めること。
+    BOM を付けるエディタで手で編集しただけで、ランチャーが起動しなくなるのを防ぐ。
+    """
+    text = json.dumps(
+        [{"id": "web", "name": "ウェブ", "command": "x"}], ensure_ascii=False
+    )
+    (tmp_path / "programs.json").write_text(text, encoding="utf-8-sig")
+    m = Manager(tmp_path)
+    assert [(p.id, p.name) for p in m.list()] == [("web", "ウェブ")]
+
+
 def test_load_keeps_existing_ids(tmp_path):
     """書式の制約を入れる前の programs.json(自動生成の id や手で書いた id)が、
     そのまま読めて操作できること(既存の利用者の設定を壊さない)。

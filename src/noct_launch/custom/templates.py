@@ -40,7 +40,8 @@ log = logging.getLogger(__name__)
 def _read(path: Path, warnings: list[str]) -> list[object]:
     """TOML を読んで [[template]] の配列を返す。読めなければ警告して空。"""
     try:
-        data = tomllib.loads(path.read_bytes().decode("utf-8"))
+        # BOM を付けるエディタもあるので、BOM 付きも読む
+        data = tomllib.loads(path.read_bytes().decode("utf-8-sig"))
     except FileNotFoundError:
         return []
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:

@@ -86,7 +86,7 @@ def load_settings(path: Path) -> Settings:
         log.warning("%s を読めないため、既定の設定を使います: %s", path, e)
         return defaults
     try:
-        data = tomllib.loads(raw.decode("utf-8"))
+        data = tomllib.loads(raw.decode("utf-8-sig"))  # BOM を付けるエディタもあるので
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         log.warning("%s を解釈できないため、既定の設定を使います: %s", path, e)
         return defaults

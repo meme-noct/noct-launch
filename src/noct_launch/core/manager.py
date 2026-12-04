@@ -115,7 +115,9 @@ class Manager:
         if not self.config_file.exists():
             return
         loaded: list[tuple[float, int, Program]] = []
-        for i, d in enumerate(json.loads(self.config_file.read_text(encoding="utf-8"))):
+        # 手で編集されうるので BOM 付きも読む(保存するときは BOM なし)
+        text = self.config_file.read_text(encoding="utf-8-sig")
+        for i, d in enumerate(json.loads(text)):
             # order が無い・数値でない・重複している・飛んでいる等でも落とさない。
             # 使える order で安定ソートし(同値や不正値はファイル上の位置順)、振り直す。
             key = _coerce_order(d.get("order"))

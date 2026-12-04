@@ -112,6 +112,8 @@ wsl -d Ubuntu -e sh -c "s=$(docker inspect -f '{{.State.Status}}' web) || exit 1
 
 項目ごとに `kind` を持ちます。`kind` がない項目は `"cli"` として扱います(この仕組みを入れる前の形式も、そのまま読めます)。
 
+文字コードは UTF-8 です。読み込むときは BOM があってもかまいません(ランチャーが保存するときは BOM を付けません)。
+
 ```jsonc
 [
   // CLI: command を常駐プロセスとして起動する
