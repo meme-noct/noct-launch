@@ -13,7 +13,7 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 - データ: `<repo>/data`(環境変数 `NOCT_LAUNCH_HOME` で変更)。ファイルの一覧は `docs/design.md`。
 ## 構成
 
-`src/noct_launch/` 直下は入口と Web 層だけにして、残りは役割ごとのサブパッケージ(`core/` / `custom/` / `win/`)に置く。依存の向きは `win` ← `core` ⇄ `custom`(`win` はどちらにも依存しない)。
+`src/noct_launch/` 直下は入口と Web 層だけにして、残りは役割ごとのサブパッケージ(`core/` / `custom/` / `win/`)に置く。依存の向きは `win` ← `core` ⇄ `custom`(`win` はどちらにも依存しない)。core のうち custom に依存してよいのは `manager.py` だけ(それ以外の core のファイルは custom を import しない。モジュール単位の循環を防ぐため)。
 
 - 直下
   - `app.py`: FastAPI の薄い層と、Host / Origin をチェックするミドルウェア。
