@@ -225,6 +225,24 @@ def restart(pid: str):
     return _guard(manager.restart, pid)
 
 
+class MonitorIn(BaseModel):
+    enabled: bool
+
+
+@app.put("/api/programs/{pid}/monitor")
+def set_monitor(pid: str, body: MonitorIn):
+    """統計のモニタ(カスタム型)の有効・無効を切り替える。"""
+    try:
+        if manager.get(pid).kind != "custom":
+            raise RuntimeError("カスタム型の項目だけに使えます")
+        manager.set_monitor(pid, body.enabled)
+    except KeyError:
+        raise HTTPException(404, "unknown program")
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return _view(pid)
+
+
 @app.post("/api/programs/{pid}/open-explorer")
 def open_explorer(pid: str):
     return _guard(manager.open_explorer, pid)

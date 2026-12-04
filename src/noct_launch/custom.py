@@ -39,7 +39,8 @@ class Settings:
     # 状態・統計を取得する間隔。PowerShell や wsl.exe は起動が重い
     check_interval: float = 5.0
     # 起動・停止コマンドが終わったあと、状態が目的の状態になるまで「起動中」
-    # 「停止中」と表示し続ける上限。VM は ps1 が終わってから ssh が通るまでに時間がかかる
+    # 「停止中」と表示し続ける上限。VM は ps1 が終わってから ssh が通るまでに時間がかかる。
+    # 統計のモニタを自動で切り替えるときの「一定時間」にも使う(CustomState の monitor 参照)
     transition_timeout: float = 60.0
 
 
@@ -111,6 +112,16 @@ class CustomState:
     mem: collections.deque = field(
         default_factory=lambda: collections.deque(maxlen=HISTORY_LEN)
     )
+    # ---- 統計のモニタ(統計コマンドを定期実行するか。保存しない。docs/custom-commands.md) ----
+    monitor: bool = False
+    # 統計が取れない状態が続き始めた時刻(monotonic)。取れたら None に戻す
+    fail_since: float | None = None
+    # この時刻までは、モニタが無効でも統計を試し、取れたら有効にする(起動・再起動の直後)
+    arm_until: float = 0.0
+    # この時刻までに「実行中」を確認したら、モニタを有効にする(ランチャーの起動直後)
+    startup_until: float = 0.0
+    # 停止の操作のあと。統計が取れなくなったら、待たずにモニタを無効にする
+    stop_pending: bool = False
     # 同じコマンドを重ねて起動しないための実行中フラグ("status" / "stats" / "log")
     busy: set[str] = field(default_factory=set)
     last_log: str = ""  # ログコマンドの直近の出力(実行中に読まれたら代わりに返す)

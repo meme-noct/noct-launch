@@ -86,13 +86,14 @@
       </div>
       <div class="row" id="tpl-row" hidden><button type="button" id="tpl-apply">適用</button></div>
     </fieldset>
-    <label>起動コマンド(必須)</label><textarea name="c_start" rows="2"></textarea>
-    <label>停止コマンド(任意。空なら停止ボタンは使えません。ターミナルなどで手動で止める運用向け)</label><textarea name="c_stop" rows="2"></textarea>
-    <label>再起動コマンド(空なら 停止 → 起動。停止コマンドも空なら再起動できません)</label><textarea name="c_restart" rows="2"></textarea>
-    <label>状態コマンド(必須。終了コード 0 なら実行中。出力の1行目を表示)</label><textarea name="c_status" rows="2"></textarea>
-    <label>統計コマンド(任意。{"cpu": %, "mem": バイト} の JSON を1行出す)</label><textarea name="c_stats" rows="2"></textarea>
-    <label>ターミナルコマンド(任意。新しいウィンドウで開く)</label><textarea name="c_terminal" rows="2"></textarea>
-    <label>ログコマンド(任意。空なら操作の記録を表示)</label><textarea name="c_log" rows="2"></textarea>
+    <p style="color:var(--mu);font-size:14px;margin:8px 0 0">コマンドはどれも任意です(1つ以上は必要)。未入力の操作は利用できなくなります(ターミナルなどで手動で操作する運用向け)。</p>
+    <label>起動コマンド</label><textarea name="c_start" rows="2"></textarea>
+    <label>停止コマンド</label><textarea name="c_stop" rows="2"></textarea>
+    <label>再起動コマンド(空欄の場合、停止 → 起動で代用)</label><textarea name="c_restart" rows="2"></textarea>
+    <label>状態コマンド(終了コード 0 なら実行中。出力の1行目を表示。空欄なら状態バッジを表示しません)</label><textarea name="c_status" rows="2"></textarea>
+    <label>統計コマンド({"cpu": %, "mem": バイト} の JSON を1行出す。一覧画面の「モニタ」が有効な間、定期的に実行します)</label><textarea name="c_stats" rows="2"></textarea>
+    <label>ターミナルコマンド(新しいウィンドウで開く)</label><textarea name="c_terminal" rows="2"></textarea>
+    <label>ログコマンド(空なら操作の記録を表示)</label><textarea name="c_log" rows="2"></textarea>
   </div>
   <label>URL(任意。入力すると一覧に新しいタブで開くボタンが出ます)</label><input name="url" type="url" placeholder="http://127.0.0.1:8000/">
   <div class="row"><button type="button" id="edit-cancel">キャンセル</button><button value="ok">保存</button></div>
@@ -134,16 +135,21 @@ function render() {
   $('#list').innerHTML = programs.map(p => {
     const custom = p.kind === 'custom', run = p.state === 'running';
     // CLI: 実行中かどうかだけで決まる。カスタム型: 操作の実行中(busy)は何も受け付けない。
-    // 「起動中」の待ち(busy でない)の間は停止できる
-    const canStart = custom ? !p.busy && !['running', 'starting'].includes(p.state) : !run;
-    // 停止コマンドが未設定なら停止できない(手動で止める運用)。再起動は、再起動コマンドか
-    // 停止コマンド(→ 起動)のどちらかが要る
-    const noStop = custom && !p.commands.stop, noRestart = custom && !p.commands.restart && !p.commands.stop;
-    const canStop = custom ? !p.busy && p.state !== 'stopped' && !noStop : run;
+    // 「起動中」の待ち(busy でない)の間は停止できる。状態コマンドがなければ state は 'none'
+    // で、状態による制限はない。コマンドが未設定の操作は使えない(手動で行う運用)。
+    // 再起動は、再起動コマンドか、起動と停止の両方があるときだけできる
+    const c = p.commands;
+    const noStart = custom && !c.start, noStop = custom && !c.stop;
+    const noRestart = custom && !c.restart && !(c.start && c.stop);
+    const canStart = custom ? !p.busy && !noStart && !['running', 'starting'].includes(p.state) : !run;
+    const canStop = custom ? !p.busy && !noStop && p.state !== 'stopped' : run;
     const canRestart = custom ? !p.busy && !noRestart : run;
     const cpuMem = (p.cpu !== undefined ? `<span>CPU <b>${p.cpu.toFixed(1)}%</b> ${spark(p.cpu_hist, 5)}</span>` : '')
       + (p.mem !== undefined ? `<span>MEM <b>${fmtMem(p.mem)}</b> ${spark(p.mem_hist)}</span>` : '');
-    const stats = custom ? cpuMem
+    // 統計コマンドがあれば、行の先頭にモニタのチェックボックスを出す(統計を定期的に取るか)
+    const monitorBox = custom && c.stats
+      ? `<label class="inline" title="有効にすると統計コマンドを定期的に実行します。取得できない状態が続くと自動で外れます"><input type="checkbox" data-a="monitor" ${p.monitor ? 'checked' : ''}> モニタ</label>` : '';
+    const stats = custom ? (monitorBox + cpuMem)
       : run ? `${cpuMem}<span>プロセス数 <b>${p.nproc}</b></span><span>PID <b>${p.pid}</b></span><span>稼働 <b>${fmtUp(p.uptime)}</b></span>`
       : (p.exit_code !== undefined ? `<span>exit code <b>${p.exit_code}</b></span>` : '');
     // 状態コマンドの出力やエラーは外部由来のテキストなので、必ずエスケープする
@@ -151,12 +157,12 @@ function render() {
       ? `<div class="detail">${esc(p.detail || '')}${p.error ? ` <span class="error">${esc(p.error)}</span>` : ''}</div>`
       : `<div class="cmd" title="${esc(p.command)}">${esc(p.command)}</div>`;
     return `<div class="card" data-id="${p.id}">
-      <div><span class="handle" draggable="true" title="ドラッグで並べ替え">⠿</span><span class="name">${esc(p.name)}</span>${custom ? '<span class="kind">カスタム型</span>' : ''}<span class="badge ${p.state}">${LABEL[p.state] ?? esc(p.state)}</span>
+      <div><span class="handle" draggable="true" title="ドラッグで並べ替え">⠿</span><span class="name">${esc(p.name)}</span>${custom ? '<span class="kind">カスタム型</span>' : ''}${p.state === 'none' ? '' : `<span class="badge ${p.state}">${LABEL[p.state] ?? esc(p.state)}</span>`}
         ${sub}</div>
       <div class="actions">
-        <button data-a="start" ${canStart?'':'disabled'}>起動</button>
+        <button data-a="start" ${canStart?'':'disabled'} ${noStart?'title="起動コマンドが未設定です"':''}>起動</button>
         <button data-a="stop" ${canStop?'':'disabled'} ${noStop?'title="停止コマンドが未設定です"':''}>停止</button>
-        <button data-a="restart" ${canRestart?'':'disabled'} ${noRestart?'title="再起動コマンドも停止コマンドも未設定です"':''}>再起動</button>
+        <button data-a="restart" ${canRestart?'':'disabled'} ${noRestart?'title="再起動コマンド、または起動・停止両方のコマンドが未設定です"':''}>再起動</button>
         <button data-a="log">ログ</button>
         ${p.url ? `<a class="btn" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="${esc(p.url)}">🌐</a>` : ''}
         ${custom ? '' : '<button data-a="open-explorer" title="作業フォルダをエクスプローラで開く">📁</button>'}
@@ -218,8 +224,7 @@ function openEdit(p) {
 function showKind() {
   const f = $('#form'), custom = f.kind.value === 'custom';
   $('#cli-fields').hidden = custom; $('#custom-fields').hidden = !custom;
-  f.command.required = !custom;
-  for (const k of ['start', 'status']) f['c_' + k].required = custom;
+  f.command.required = !custom;  // カスタム型のコマンドはどれも任意(1つ以上は、保存時にサーバーが確かめる)
 }
 $('#form').addEventListener('change', ev => { if (ev.target.name === 'kind') showKind(); });
 
@@ -290,6 +295,14 @@ $('#form').addEventListener('submit', async ev => {
   if (kind === 'custom') body.commands = Object.fromEntries(CMD_KEYS.map(k => [k, f['c_' + k].value]));
   else body.command = f.command.value;
   try { await (editingId ? api('PUT', `/api/programs/${editingId}`, body) : api('POST', '/api/programs', body)); }
+  catch (e) { $('#err').textContent = e.message; }
+  refresh();
+});
+
+// 統計のモニタのチェックボックス(カスタム型)
+$('#list').addEventListener('change', async ev => {
+  const box = ev.target.closest('input[data-a="monitor"]'); if (!box) return;
+  try { await api('PUT', `/api/programs/${box.closest('.card').dataset.id}/monitor`, { enabled: box.checked }); $('#err').textContent = ''; }
   catch (e) { $('#err').textContent = e.message; }
   refresh();
 });

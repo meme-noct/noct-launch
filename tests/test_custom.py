@@ -60,12 +60,13 @@ def test_status_follows_exit_code(mgr, env):
     flag, cmds = env
     p = mgr.create(custom_prog(cmds))
     mgr.check_status(p.id)
-    assert mgr.status(p.id) == {
-        "state": "stopped",
-        "busy": False,
-        "detail": "Off",
-        "error": "",
-    }
+    st = mgr.status(p.id)
+    assert (st["state"], st["detail"], st["busy"], st["error"]) == (
+        "stopped",
+        "Off",
+        False,
+        "",
+    )
     flag.touch()
     mgr.check_status(p.id)
     st = mgr.status(p.id)
@@ -187,20 +188,114 @@ def test_delete_does_not_touch_environment(mgr, env, tmp_path):
 # ---- 統計・ログ・ターミナル ------------------------------------------------
 
 
-def test_stats_are_parsed_when_running(mgr, env):
-    """実行中は統計コマンドの出力から CPU・メモリを表示できること
+STATS_OK = "import json; print(json.dumps({'cpu': '12.5%', 'mem': '1.5GiB / 8GiB'}))"
+
+
+def test_stats_are_parsed_when_monitoring(mgr, env):
+    """モニタが有効なら、統計コマンドの出力から CPU・メモリを表示できること
     (docker stats の単位付きの出力をそのまま使えること)。
     """
     flag, cmds = env
     flag.touch()
-    stats = pyc(
-        "import json; print(json.dumps({'cpu': '12.5%', 'mem': '1.5GiB / 8GiB'}))"
-    )
-    p = mgr.create(custom_prog(cmds, stats=stats))
-    mgr.check_status(p.id)
+    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    mgr.set_monitor(p.id, True)
+    wait_until(lambda: mgr.status(p.id).get("cpu") is not None)
     st = mgr.status(p.id)
     assert st["cpu"] == 12.5 and st["mem"] == int(1.5 * 2**30)
-    assert st["cpu_hist"] == [12.5]
+    assert st["cpu_hist"][0] == 12.5 and st["monitor"] is True
+
+
+def _fresh(mgr, p, **kw):
+    """登録直後の「ランチャーの起動直後」扱いを終わらせ、モニタの自動切り替えを単独で試す。"""
+    _, st = mgr._custom(p.id)
+    st.startup_until = 0.0
+    for k, v in kw.items():
+        setattr(st, k, v)
+    return st
+
+
+def test_monitor_is_off_by_default(mgr, env):
+    """統計を黙って取り続けない: 起動直後の時間が過ぎたあとに実行中を見つけても、
+    利用者が有効にするまでは、統計コマンドを実行せず表示もしないこと。
+    """
+    flag, cmds = env
+    flag.touch()
+    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    _fresh(mgr, p)
+    mgr.check_status(p.id)
+    st = mgr.status(p.id)
+    assert st["state"] == "running" and st["monitor"] is False and "cpu" not in st
+
+
+def test_monitor_turns_on_when_running_at_startup(mgr, env):
+    """ランチャーの起動直後に実行中だった環境の統計を、自動で表示し始めること
+    (起動のたびに手でチェックを入れ直さなくてよい)。
+    """
+    flag, cmds = env
+    flag.touch()
+    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    mgr.check_status(p.id)  # 登録直後 = 起動直後の時間内
+    assert mgr.status(p.id)["monitor"] is True
+    assert mgr.status(p.id)["cpu"] == 12.5
+
+
+def test_monitor_turns_on_after_start(mgr, env):
+    """利用者が起動したあと、統計が取れ始めたら自動で表示し始めること。"""
+    _, cmds = env
+    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    _fresh(mgr, p)
+    mgr.start(p.id)
+    wait_idle(mgr, p.id)
+    # 操作のスレッドが統計を取り終えるのを待つ(重ねては実行されないため、ここでは呼ばない)
+    wait_until(lambda: mgr.status(p.id)["monitor"])
+
+
+def test_monitor_turns_off_after_continuous_failure(mgr, env):
+    """統計が取れない状態が一定時間続いたら自動で外れ、
+    止まった環境に対して統計コマンドを実行し続けないこと。
+    一度取れ損ねただけでは外れないこと。
+    """
+    mgr.settings = replace(mgr.settings, transition_timeout=0.5)
+    flag, cmds = env
+    flag.touch()
+    p = mgr.create(custom_prog(cmds, stats=pyc("import sys; sys.exit(1)")))
+    _fresh(mgr, p, monitor=True)
+    mgr.check_status(p.id)
+    assert mgr.status(p.id)["monitor"] is True  # まだ外さない
+    time.sleep(0.6)
+    mgr.check_status(p.id)
+    assert mgr.status(p.id)["monitor"] is False
+
+
+def test_monitor_turns_off_right_after_stop(mgr, env):
+    """利用者が停止したあとは、統計が取れなくなった時点で待たずに外れること
+    (止めたのに、しばらくモニタが有効のままにならない)。
+    """
+    flag, cmds = env
+    flag.touch()
+    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    _fresh(mgr, p, monitor=True)
+    mgr.stop(p.id)
+    wait_idle(mgr, p.id)
+    assert mgr.status(p.id)["monitor"] is False
+
+
+def test_stopped_environment_does_not_count_as_stats(mgr, env):
+    """止まっているのに統計コマンドが成功する(止まったコンテナでも docker stats は
+    0 を返す)環境で、モニタが有効にならないこと。
+    """
+    _, cmds = env  # フラグなし = 停止
+    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    _fresh(mgr, p, arm_until=time.monotonic() + 30)
+    mgr.check_status(p.id)
+    assert mgr.status(p.id)["monitor"] is False
+
+
+def test_monitor_toggle_requires_stats_command(mgr, env):
+    """統計コマンドのない項目のモニタを切り替える操作を、拒否すること。"""
+    p = mgr.create(custom_prog(env[1]))
+    with pytest.raises(RuntimeError, match="統計コマンド"):
+        mgr.set_monitor(p.id, True)
 
 
 @pytest.mark.parametrize(
@@ -283,14 +378,14 @@ def test_programs_json_format(tmp_path, env):
     [
         {"name": "a", "command": "  "},
         {"name": "a", "kind": "custom"},
-        {"name": "a", "kind": "custom", "commands": {"start": "x", "stop": "x"}},
-        {"name": "a", "kind": "custom", "commands": {"stop": "x", "status": "x"}},
+        {"name": "a", "kind": "custom", "commands": {}},
+        {"name": "a", "kind": "custom", "commands": {"start": "  ", "log": ""}},
         {"name": "a", "kind": "vm", "command": "x"},
     ],
 )
 def test_required_commands(body):
-    """必須のコマンド(CLI はコマンド、カスタム型は起動・状態)がない定義を
-    保存させないこと。
+    """CLI のコマンド、またはカスタム型のコマンド(どれか1つ)が何もない定義を、
+    何もできない項目として保存させないこと。
     """
     with pytest.raises(ValidationError):
         ProgramIn(**body)
@@ -341,6 +436,95 @@ def test_restart_needs_restart_or_stop_command(mgr, env):
     mgr.restart(only_restart.id)
     wait_idle(mgr, only_restart.id)
     assert "restarted" in mgr.read_log(only_restart.id)
+
+
+def test_any_single_command_is_enough(mgr):
+    """監視だけ・ssh を開くだけの項目のように、コマンドが1つだけの項目も登録できること。"""
+    for key in ("start", "stats", "terminal", "status", "log"):
+        assert mgr.create(
+            ProgramIn(name=key, kind="custom", commands=Commands(**{key: "x"}))
+        ).commands
+
+
+def test_start_without_command_is_refused(mgr, env):
+    """起動コマンド未設定の項目で、起動の操作が何も実行されずに、
+    理由の分かるエラーになること(手動で起動する運用)。
+    """
+    _, cmds = env
+    p = mgr.create(custom_prog(cmds, start=""))
+    with pytest.raises(RuntimeError, match="起動コマンド"):
+        mgr.start(p.id)
+
+
+@pytest.mark.parametrize(
+    "start, stop, restart, ok",
+    [
+        ("s", "s", "", True),  # 起動と停止の両方 → 停止 → 起動
+        ("", "", "r", True),  # 再起動コマンドだけ
+        ("s", "", "", False),
+        ("", "s", "", False),
+        ("", "", "", False),
+    ],
+)
+def test_restart_availability(mgr, start, stop, restart, ok):
+    """再起動できるのは、再起動コマンドがあるか、起動と停止の両方があるときだけであること
+    (片方だけでは「停止 → 起動」を組めない)。
+    """
+    p = mgr.create(
+        ProgramIn(
+            name="r",
+            kind="custom",
+            commands=Commands(start=start, stop=stop, restart=restart, terminal="t"),
+        )
+    )
+    if ok:
+        mgr.restart(p.id)
+        wait_idle(mgr, p.id)
+    else:
+        with pytest.raises(RuntimeError):
+            mgr.restart(p.id)
+
+
+def test_no_status_command_hides_badge_state(mgr, env):
+    """状態コマンドがない項目では、「不明」などと表示せず、
+    操作を実行している間だけ「起動中」と出て、終わったら元に戻ること
+    (状態を確かめられないので、「起動中」を延々と続けない)。
+    """
+    flag, cmds = env
+    slow = pyc(f"import time; time.sleep(0.5); open({str(flag)!r},'w').close()")
+    p = mgr.create(custom_prog(cmds, status="", start=slow))
+    assert mgr.status(p.id)["state"] == "none"
+    mgr.start(p.id)
+    assert mgr.status(p.id)["state"] == "starting"
+    st = wait_until(lambda: (s := mgr.status(p.id))["busy"] is False and s)
+    assert st["state"] == "none" and not st["error"] and st["detail"] == ""
+
+
+def test_restart_without_status_skips_stop_confirmation(mgr, env):
+    """状態コマンドがなくて停止を確かめられなくても、再起動(停止 → 起動)が
+    止まらずに最後まで実行されること。
+    """
+    flag, cmds = env
+    flag.touch()
+    p = mgr.create(custom_prog(cmds, status=""))
+    mgr.restart(p.id)
+    st = wait_idle(mgr, p.id)
+    assert not st["error"] and flag.exists()
+    log = mgr.read_log(p.id)
+    assert log.index("===== stop") < log.index("===== start")
+
+
+def test_monitor_without_status_is_manual(mgr, env):
+    """状態コマンドがなく統計コマンドだけの項目(監視だけの用途)でも、
+    手でチェックを入れれば統計が表示されること。
+    """
+    p = mgr.create(
+        ProgramIn(name="m", kind="custom", commands=Commands(stats=pyc(STATS_OK)))
+    )
+    assert mgr.status(p.id)["state"] == "none"
+    mgr.set_monitor(p.id, True)
+    st = wait_until(lambda: (s := mgr.status(p.id)).get("cpu") is not None and s)
+    assert st["cpu"] == 12.5
 
 
 def test_kind_change_rejected_while_running(mgr, env):

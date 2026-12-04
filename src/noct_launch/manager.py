@@ -162,14 +162,10 @@ class ProgramIn(BaseModel):
         else:
             self.command = ""
             c = self.commands
-            # 停止は任意(空なら停止ボタンが使えない。ユーザーが手動で止める運用)
-            missing = [
-                label
-                for key, label in (("start", "起動"), ("status", "状態"))
-                if not (c and getattr(c, key))
-            ]
-            if missing:
-                raise ValueError(f"{'・'.join(missing)}コマンドを入力してください")
+            # コマンドはどれも任意(監視だけ・ターミナルを開くだけの項目も作れる)。
+            # 何も設定されていない項目は、何もできないので保存させない
+            if not (c and any(getattr(c, k) for k in Commands.model_fields)):
+                raise ValueError("コマンドを1つ以上入力してください")
         return self
 
     def dump(self) -> dict:
@@ -540,19 +536,29 @@ class Manager:
     def _custom(self, pid: str) -> tuple[Program, CustomState]:
         with self._lock:
             prog = self.get(pid)
-            return prog, self._customs.setdefault(pid, CustomState())
+            if pid not in self._customs:
+                # 登録直後(ランチャーの起動直後を含む)の一定時間は、実行中を確認できたら
+                # モニタを有効にする
+                self._customs[pid] = CustomState(
+                    startup_until=time.monotonic() + self.settings.transition_timeout
+                )
+            return prog, self._customs[pid]
 
     def _custom_begin(self, pid: str, op: str) -> None:
         """起動・停止・再起動をバックグラウンドで始める(VM の起動などは時間がかかる)。"""
         prog, st = self._custom(pid)
         c = prog.commands
         assert c is not None
-        # 停止コマンドは任意。未設定の操作は実行しない(再起動は、再起動コマンドか、
-        # その代わりになる停止コマンドのどちらかが要る)
+        # コマンドはどれも任意。未設定の操作は実行しない(再起動は、再起動コマンドか、
+        # 起動と停止の両方があるときだけできる)
+        if op == "start" and not c.start:
+            raise RuntimeError("起動コマンドが設定されていません")
         if op == "stop" and not c.stop:
             raise RuntimeError("停止コマンドが設定されていません")
-        if op == "restart" and not (c.restart or c.stop):
-            raise RuntimeError("再起動コマンドも停止コマンドも設定されていません")
+        if op == "restart" and not (c.restart or (c.start and c.stop)):
+            raise RuntimeError(
+                "再起動コマンド、または起動と停止の両方のコマンドが設定されていません"
+            )
         with st.lock:
             if st.op:
                 raise RuntimeError("操作の実行中です。終わるまでお待ちください")
@@ -566,8 +572,12 @@ class Manager:
         assert c is not None
         if op == "restart" and not c.restart:
             # 再起動コマンドが空なら、停止 → 停止の確認 → 起動。VM の停止は
-            # shutdown を送ってすぐ返るので、止まりきる前に起動しないよう確かめる
-            steps = [("stop", c.stop), ("wait-stopped", ""), ("start", c.start)]
+            # shutdown を送ってすぐ返るので、止まりきる前に起動しないよう確かめる。
+            # 状態コマンドがなければ確かめようがないので、確認は飛ばす
+            steps = [("stop", c.stop)]
+            if c.status:
+                steps.append(("wait-stopped", ""))
+            steps.append(("start", c.start))
         else:
             steps = [(op, getattr(c, op))]
         error = ""
@@ -591,11 +601,16 @@ class Manager:
         with st.lock:
             st.op, st.error = None, error
             if not error:
-                target = "stopped" if op == "stop" else "running"
-                st.waiting = (
-                    target,
-                    time.monotonic() + self.settings.transition_timeout,
-                )
+                deadline = time.monotonic() + self.settings.transition_timeout
+                if c.status:  # 状態コマンドがなければ、確かめられないので待たない
+                    st.waiting = ("stopped" if op == "stop" else "running", deadline)
+                if op == "stop":
+                    # 停止のあとは、統計が取れなくなったら待たずにモニタを無効にする
+                    st.stop_pending = True
+                else:
+                    # 起動・再起動のあとは、一定時間内に統計が取れたらモニタを有効にする
+                    st.stop_pending = False
+                    st.arm_until = deadline
         if not error:
             self.check_status(pid)  # 待たずに一度確かめる(既に目的の状態かもしれない)
 
@@ -658,38 +673,101 @@ class Manager:
         return code, _ANSI_RE.sub("", text)
 
     def check_status(self, pid: str) -> None:
-        """状態コマンドを実行し、結果を記録する。実行中なら統計も取る。"""
+        """状態コマンドを実行して結果を記録し、続けて統計のモニタを更新する。
+
+        状態コマンドがなければ状態は記録しない(バッジも出さない)。
+        """
         try:
             prog, st = self._custom(pid)
         except KeyError:  # 削除された
             return
         assert prog.commands is not None
-        r = self._capture(st, "status", prog.commands.status)
-        if r is None:
-            return
-        code, text = r
-        # 終了コード 0 なら実行中、それ以外なら停止。タイムアウト・起動失敗は不明
-        state = "unknown" if code is None else ("running" if code == 0 else "stopped")
+        if prog.commands.status:
+            r = self._capture(st, "status", prog.commands.status)
+            if r is None:
+                return
+            code, text = r
+            # 終了コード 0 なら実行中、それ以外なら停止。タイムアウト・起動失敗は不明
+            state = (
+                "unknown" if code is None else ("running" if code == 0 else "stopped")
+            )
+            with st.lock:
+                st.state, st.detail = state, custom.first_line(text)
+                if st.waiting and st.waiting[0] == state:
+                    st.waiting = None
+        self._check_monitor(prog, st)
+
+    def _check_monitor(self, prog: Program, st: CustomState) -> None:
+        """統計のモニタ(統計コマンドの定期実行)を、取れたかどうかに応じて切り替える。
+
+        有効になる: ランチャーの起動直後(登録直後)の一定時間内に「実行中」を確認したとき /
+          起動・再起動のあと一定時間内に統計が取れたとき(一定時間 = transition_timeout)
+        無効になる: 統計が取れない状態が一定時間続いたとき / 停止のあとに統計が
+          取れなくなったとき
+        統計が取れた = 統計コマンドが成功して値を読めた。状態コマンドがあるときは、
+        「実行中」であることも要る(docker stats は止まったコンテナでも 0 で成功するため)。
+        """
+        c = prog.commands
+        assert c is not None
+        limit = self.settings.transition_timeout
+        now = time.monotonic()
         with st.lock:
-            st.state, st.detail = state, custom.first_line(text)
-            if st.waiting and st.waiting[0] == state:
-                st.waiting = None
-            if state != "running":
+            if not c.stats:
+                st.monitor = False
+                return
+            if c.status and st.state == "running" and now < st.startup_until:
+                st.monitor = True
+            # モニタが無効でも、起動・再起動の直後は統計を試す(取れたら有効にする)
+            if not (st.monitor or now < st.arm_until):
+                return
+            running = not c.status or st.state == "running"
+        cpu = mem = None
+        if running:
+            r = self._capture(st, "stats", c.stats)
+            if r is None:  # 前回の統計コマンドがまだ終わっていない
+                return
+            if r[0] == 0:
+                cpu, mem = custom.parse_stats(r[1])
+        got = cpu is not None or mem is not None
+        with st.lock:
+            if got:
+                st.cpu.append(cpu)
+                st.mem.append(mem)
+                st.monitor, st.fail_since = True, None
+                return
+            if not running:
                 st.cpu.clear()
                 st.mem.clear()
-        if state == "running" and prog.commands.stats:
-            r = self._capture(st, "stats", prog.commands.stats)
-            if r is not None:
-                cpu, mem = custom.parse_stats(r[1] if r[0] == 0 else "")
-                with st.lock:
-                    st.cpu.append(cpu)
-                    st.mem.append(mem)
+            if not st.monitor:
+                return
+            if st.fail_since is None:
+                st.fail_since = now
+            if st.stop_pending or now - st.fail_since >= limit:
+                st.monitor, st.fail_since, st.stop_pending = False, None, False
+
+    def set_monitor(self, pid: str, enabled: bool) -> None:
+        """統計のモニタを手動で切り替える(画面のチェックボックス)。"""
+        prog, st = self._custom(pid)
+        if not (prog.commands and prog.commands.stats):
+            raise RuntimeError("統計コマンドが設定されていません")
+        with st.lock:
+            st.monitor, st.fail_since, st.stop_pending = enabled, None, False
+            if not enabled:
+                st.arm_until = 0.0  # 起動直後の自動有効化も取り消す
+        if enabled:  # 次の定期実行を待たずに、一度取得する
+            threading.Thread(target=self.check_status, args=(pid,), daemon=True).start()
 
     def custom_loop(self) -> None:
         """カスタム型の状態を定期的に取得する。遅いコマンドが他を待たせないよう別スレッドで。"""
         while True:
             with self._lock:
-                ids = [p.id for p in self._programs.values() if p.kind == "custom"]
+                ids = [
+                    p.id
+                    for p in self._programs.values()
+                    if p.kind == "custom"
+                    and p.commands
+                    and (p.commands.status or p.commands.stats)
+                ]
             for pid in ids:
                 threading.Thread(
                     target=self.check_status, args=(pid,), daemon=True
@@ -698,7 +776,7 @@ class Manager:
                 return
 
     def _custom_status(self, pid: str) -> dict:
-        _, st = self._custom(pid)
+        prog, st = self._custom(pid)
         with st.lock:
             if st.waiting and time.monotonic() > st.waiting[1]:
                 st.waiting = None  # 上限を過ぎたら、取得した状態をそのまま出す
@@ -708,6 +786,8 @@ class Manager:
                 )
             elif st.waiting:
                 state = "starting" if st.waiting[0] == "running" else "stopping"
+            elif not (prog.commands and prog.commands.status):
+                state = "none"  # 状態コマンドがない。バッジを出さない
             else:
                 state = st.state or "unknown"
             d = {
@@ -715,10 +795,11 @@ class Manager:
                 "busy": st.op is not None,
                 "detail": st.detail,
                 "error": st.error,
+                "monitor": st.monitor,
             }
             cpu = [v for v in st.cpu if v is not None]
             mem = [v for v in st.mem if v is not None]
-            if st.state == "running":
+            if st.monitor:
                 if st.cpu and st.cpu[-1] is not None:
                     d |= {"cpu": st.cpu[-1], "cpu_hist": cpu}
                 if st.mem and st.mem[-1] is not None:
