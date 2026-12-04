@@ -132,19 +132,28 @@ function spark(vals, max) {
   return `<svg class="spark" viewBox="0 0 90 22"><polyline points="${pts}"/></svg>`;
 }
 
+// 起動・停止・再起動のボタンを押せるか(can*)と、コマンドが未設定で使えないか(no*)。
+// CLI: 実行中かどうかだけで決まる。カスタム型: 操作の実行中(busy)は何も受け付けない。
+// 「起動中」の待ち(busy でない)の間は停止できる。状態コマンドがなければ state は 'none'
+// で、状態による制限はない。コマンドが未設定の操作は使えない(手動で行う運用)。
+// 再起動は、再起動コマンドか、起動と停止の両方があるときだけできる(サーバー側の begin と同じ規則)
+function availability(p) {
+  const run = p.state === 'running';
+  if (p.kind !== 'custom') return { canStart: !run, canStop: run, canRestart: run };
+  const c = p.commands;
+  const noStart = !c.start, noStop = !c.stop, noRestart = !c.restart && !(c.start && c.stop);
+  return {
+    noStart, noStop, noRestart,
+    canStart: !p.busy && !noStart && !['running', 'starting'].includes(p.state),
+    canStop: !p.busy && !noStop && p.state !== 'stopped',
+    canRestart: !p.busy && !noRestart,
+  };
+}
+
 function render() {
   $('#list').innerHTML = programs.map(p => {
-    const custom = p.kind === 'custom', run = p.state === 'running';
-    // CLI: 実行中かどうかだけで決まる。カスタム型: 操作の実行中(busy)は何も受け付けない。
-    // 「起動中」の待ち(busy でない)の間は停止できる。状態コマンドがなければ state は 'none'
-    // で、状態による制限はない。コマンドが未設定の操作は使えない(手動で行う運用)。
-    // 再起動は、再起動コマンドか、起動と停止の両方があるときだけできる
-    const c = p.commands;
-    const noStart = custom && !c.start, noStop = custom && !c.stop;
-    const noRestart = custom && !c.restart && !(c.start && c.stop);
-    const canStart = custom ? !p.busy && !noStart && !['running', 'starting'].includes(p.state) : !run;
-    const canStop = custom ? !p.busy && !noStop && p.state !== 'stopped' : run;
-    const canRestart = custom ? !p.busy && !noRestart : run;
+    const custom = p.kind === 'custom', run = p.state === 'running', c = p.commands;
+    const { canStart, canStop, canRestart, noStart, noStop, noRestart } = availability(p);
     const cpuMem = (p.cpu !== undefined ? `<span>CPU <b>${p.cpu.toFixed(1)}%</b> ${spark(p.cpu_hist, 5)}</span>` : '')
       + (p.mem !== undefined ? `<span>MEM <b>${fmtMem(p.mem)}</b> ${spark(p.mem_hist)}</span>` : '');
     // 統計コマンドがあれば、行の先頭にモニタのチェックボックスを出す(統計を定期的に取るか)

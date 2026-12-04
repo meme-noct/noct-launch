@@ -227,42 +227,55 @@ class Manager:
     def update(self, pid: str, body: ProgramIn) -> Program:
         with self._lock:
             old = self.get(pid)
-            new_id = body.id
-            if new_id != pid:
-                # 変更できるかを先に確かめる(種類の変更などを途中まで適用しないように)
-                self._check_unique(new_id, own=pid)
+            renaming = body.id != pid
+            # 変更できるかを先に確かめる(種類の変更などを途中まで適用しないように)
+            if renaming:
+                self._check_unique(body.id, own=pid)
                 self._check_renamable(pid)
-                # 実行中でないことを確かめたので、この後の種類の変更の確認では失敗しない
-                self.logs.rename(pid, new_id)
             if old.kind != body.kind:
-                run = self._runs.get(pid)
-                if run and run.proc.poll() is None:
-                    raise RuntimeError(
-                        "実行中は種類を変更できません。先に停止してください"
-                    )
-                if self.custom.is_busy(pid):
-                    raise RuntimeError("操作の実行中は種類を変更できません")
+                self._check_kind_changeable(pid)
+            if renaming:
+                # 失敗したら(使用中など)元に戻して RuntimeError になる
+                self.logs.rename(pid, body.id)
+            # ここから先は失敗しない
+            if old.kind != body.kind:
+                # 種類ごとの実行時の状態は引き継がない
                 self._runs.pop(pid, None)
                 self.custom.forget(pid)
             p = Program(order=old.order, **body.model_dump())
-            if new_id == pid:
-                self._programs[pid] = (
-                    p  # 既存キーへの代入なので辞書上の位置は変わらない
-                )
+            if renaming:
+                self._rekey(pid, p)
+            else:
+                # 既存キーへの代入なので辞書上の位置は変わらない
+                self._programs[pid] = p
                 self._save()
-                return p
-            # 表示順を保ったままキーを付け替える
-            self._programs = {
-                (new_id if k == pid else k): (p if k == pid else v)
-                for k, v in self._programs.items()
-            }
-            # 停止済みの記録(終了コードの表示)やカスタム型の状態も引き継ぐ
-            if pid in self._runs:
-                self._runs[new_id] = self._runs.pop(pid)
-            self.custom.rename(pid, new_id)
-            self._save()
-            self._save_runs()
             return p
+
+    def _rekey(self, old_id: str, p: Program) -> None:
+        """old_id の項目を、表示順を保ったまま p(新しい id)に付け替えて保存する。"""
+        self._programs = {
+            (p.id if k == old_id else k): (p if k == old_id else v)
+            for k, v in self._programs.items()
+        }
+        # 停止済みの記録(終了コードの表示)やカスタム型の状態も引き継ぐ
+        if old_id in self._runs:
+            self._runs[p.id] = self._runs.pop(old_id)
+        self.custom.rename(old_id, p.id)
+        self._save()
+        self._save_runs()
+
+    def _cli_running(self, pid: str) -> bool:
+        """CLI の子プロセスが実行中か。"""
+        with self._lock:
+            run = self._runs.get(pid)
+        return bool(run and run.proc.poll() is None)
+
+    def _check_kind_changeable(self, pid: str) -> None:
+        """種類を変えてよいか。実行中・操作中なら RuntimeError。"""
+        if self._cli_running(pid):
+            raise RuntimeError("実行中は種類を変更できません。先に停止してください")
+        if self.custom.is_busy(pid):
+            raise RuntimeError("操作の実行中は種類を変更できません")
 
     def _check_renamable(self, pid: str) -> None:
         """id を変えてよいか。実行中・操作中なら RuntimeError。
@@ -273,8 +286,7 @@ class Manager:
         """
         msg = "実行中は ID を変更できません。停止してから、もう一度保存してください"
         if self.get(pid).kind == "cli":
-            run = self._runs.get(pid)
-            if run and run.proc.poll() is None:
+            if self._cli_running(pid):
                 raise RuntimeError(msg)
             return
         st = self.custom.status(pid)
@@ -309,8 +321,7 @@ class Manager:
             return self.custom.begin(pid, "start")
         with self._lock:
             prog = self.get(pid)
-            run = self._runs.get(pid)
-            if run and run.proc.poll() is None:
+            if self._cli_running(pid):
                 raise RuntimeError("already running")
 
             # Python の子プロセスがすぐログを出すように PYTHONUNBUFFERED を注入する。

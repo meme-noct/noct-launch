@@ -94,6 +94,42 @@ def _placeholder(raw: object, where: str, warnings: list[str]) -> dict | None:
     return out
 
 
+def _placeholders(raw: object, where: str, warnings: list[str]) -> list[dict]:
+    """placeholder の一覧を検証する。不正なもの・名前が重複した後のものは除く。"""
+    phs: list[dict] = []
+    for r in raw if isinstance(raw, list) else []:
+        if (ph := _placeholder(r, where, warnings)) is None:
+            continue
+        if any(p["name"] == ph["name"] for p in phs):
+            warnings.append(
+                f"{where}: placeholder {ph['name']} が重複しています。後のものは無視します"
+            )
+            continue
+        phs.append(ph)
+    return phs
+
+
+def _commands(raw: object, where: str, warnings: list[str]) -> dict[str, str] | None:
+    """commands を検証する。テーブルでない・使えるコマンドが1つもなければ None。"""
+    if not isinstance(raw, dict):
+        warnings.append(
+            f"{where}: commands は [template.commands] のテーブルにしてください"
+        )
+        return None
+    cmds: dict[str, str] = {}
+    for key, v in raw.items():
+        if key not in COMMAND_KEYS:
+            warnings.append(f"{where}: 未知のコマンド {key} は無視します")
+        elif not isinstance(v, str):
+            warnings.append(f"{where}: コマンド {key} は文字列にしてください")
+        else:
+            cmds[key] = v
+    if not any(v.strip() for v in cmds.values()):
+        warnings.append(f"{where}: コマンドが1つもないため無視します")
+        return None
+    return cmds
+
+
 def _template(raw: object, source: str, warnings: list[str]) -> dict | None:
     """1件分を検証して整える。使えなければ警告して None。"""
     if not isinstance(raw, dict):
@@ -107,34 +143,9 @@ def _template(raw: object, source: str, warnings: list[str]) -> dict | None:
     for key in raw.keys() - _TEMPLATE_KEYS:
         warnings.append(f"{where}: 未知のキー {key} は無視します")
 
-    phs: list[dict] = []
-    raw_phs = raw.get("placeholder", [])
-    for r in raw_phs if isinstance(raw_phs, list) else []:
-        if (ph := _placeholder(r, where, warnings)) is None:
-            continue
-        if any(p["name"] == ph["name"] for p in phs):
-            warnings.append(
-                f"{where}: placeholder {ph['name']} が重複しています。後のものは無視します"
-            )
-            continue
-        phs.append(ph)
-
-    cmds_raw = raw.get("commands", {})
-    if not isinstance(cmds_raw, dict):
-        warnings.append(
-            f"{where}: commands は [template.commands] のテーブルにしてください"
-        )
-        return None
-    cmds: dict[str, str] = {}
-    for key, v in cmds_raw.items():
-        if key not in COMMAND_KEYS:
-            warnings.append(f"{where}: 未知のコマンド {key} は無視します")
-        elif not isinstance(v, str):
-            warnings.append(f"{where}: コマンド {key} は文字列にしてください")
-        else:
-            cmds[key] = v
-    if not any(v.strip() for v in cmds.values()):
-        warnings.append(f"{where}: コマンドが1つもないため無視します")
+    phs = _placeholders(raw.get("placeholder", []), where, warnings)
+    cmds = _commands(raw.get("commands", {}), where, warnings)
+    if cmds is None:
         return None
 
     # 宣言していない {{名前}} は置換されない。打ち間違いに気づけるよう警告する

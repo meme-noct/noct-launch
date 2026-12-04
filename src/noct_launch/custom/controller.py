@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 
 from ..core.logs import LogStore, decode_output
-from ..core.models import Program
+from ..core.models import Commands, Program
 from ..core.settings import Settings
 from ..win.procutil import clean_env, default_cwd, kill_tree
 from . import commands
@@ -23,6 +23,31 @@ from .commands import CustomState
 _SPAWN_FAILED = -1
 # 再起動(停止 → 起動)の途中で、停止を確かめる間隔(秒)
 WAIT_POLL_INTERVAL = 2.0
+_OP_LABELS = {"start": "起動", "stop": "停止", "restart": "再起動"}
+
+
+def _plan_steps(c: Commands, op: str) -> list[tuple[str, str]]:
+    """操作を (手順名, コマンド) の列にする。"wait-stopped" は停止の確認(コマンドなし)。"""
+    if op == "restart" and not c.restart:
+        # 再起動コマンドが空なら、停止 → 停止の確認 → 起動。VM の停止は
+        # shutdown を送ってすぐ返るので、止まりきる前に起動しないよう確かめる。
+        # 状態コマンドがなければ確かめようがないので、確認は飛ばす
+        steps = [("stop", c.stop)]
+        if c.status:
+            steps.append(("wait-stopped", ""))
+        steps.append(("start", c.start))
+        return steps
+    return [(op, getattr(c, op))]
+
+
+def _error_message(name: str, code: int | None) -> str:
+    """操作のコマンドが失敗したときの、画面に出すエラー文。"""
+    label = _OP_LABELS[name]
+    if code is None:
+        return f"{label}コマンドがタイムアウトしました"
+    if code == _SPAWN_FAILED:
+        return f"{label}コマンドを実行できませんでした"
+    return f"{label}コマンドが終了コード {code} で失敗しました"
 
 
 class CustomController:
@@ -101,20 +126,11 @@ class CustomController:
         threading.Thread(target=self._op, args=(pid, prog, st, op), daemon=True).start()
 
     def _op(self, pid: str, prog: Program, st: CustomState, op: str) -> None:
+        """操作の手順を順に実行し、結果を状態に反映する(begin のスレッドで動く)。"""
         c = prog.commands
         assert c is not None
-        if op == "restart" and not c.restart:
-            # 再起動コマンドが空なら、停止 → 停止の確認 → 起動。VM の停止は
-            # shutdown を送ってすぐ返るので、止まりきる前に起動しないよう確かめる。
-            # 状態コマンドがなければ確かめようがないので、確認は飛ばす
-            steps = [("stop", c.stop)]
-            if c.status:
-                steps.append(("wait-stopped", ""))
-            steps.append(("start", c.start))
-        else:
-            steps = [(op, getattr(c, op))]
         error = ""
-        for name, command in steps:
+        for name, command in _plan_steps(c, op):
             if name == "wait-stopped":
                 if not self._wait_state(pid, st, "stopped"):
                     error = "停止を確認できなかったため、起動しませんでした"
@@ -122,30 +138,27 @@ class CustomController:
                 continue
             code = self._run_logged(pid, name, command)
             if code != 0:
-                label = {"start": "起動", "stop": "停止", "restart": "再起動"}[name]
-                error = (
-                    f"{label}コマンドがタイムアウトしました"
-                    if code is None
-                    else f"{label}コマンドを実行できませんでした"
-                    if code == _SPAWN_FAILED
-                    else f"{label}コマンドが終了コード {code} で失敗しました"
-                )
+                error = _error_message(name, code)
                 break
         with st.lock:
             st.op, st.error = None, error
             if not error:
-                deadline = time.monotonic() + self.settings.transition_timeout
-                if c.status:  # 状態コマンドがなければ、確かめられないので待たない
-                    st.waiting = ("stopped" if op == "stop" else "running", deadline)
-                if op == "stop":
-                    # 停止のあとは、統計が取れなくなったら待たずにモニタを無効にする
-                    st.stop_pending = True
-                else:
-                    # 起動・再起動のあとは、一定時間内に統計が取れたらモニタを有効にする
-                    st.stop_pending = False
-                    st.arm_until = deadline
+                self._after_op(st, c, op)
         if not error:
             self.check_status(pid)  # 待たずに一度確かめる(既に目的の状態かもしれない)
+
+    def _after_op(self, st: CustomState, c: Commands, op: str) -> None:
+        """操作が成功したあとの待ち・モニタの設定。st.lock を持って呼ぶ。"""
+        deadline = time.monotonic() + self.settings.transition_timeout
+        if c.status:  # 状態コマンドがなければ、確かめられないので待たない
+            st.waiting = ("stopped" if op == "stop" else "running", deadline)
+        if op == "stop":
+            # 停止のあとは、統計が取れなくなったら待たずにモニタを無効にする
+            st.stop_pending = True
+        else:
+            # 起動・再起動のあとは、一定時間内に統計が取れたらモニタを有効にする
+            st.stop_pending = False
+            st.arm_until = deadline
 
     def _run_logged(self, pid: str, name: str, command: str) -> int | None:
         """操作のコマンドを実行し、出力と終了コードをログに残す。"""
