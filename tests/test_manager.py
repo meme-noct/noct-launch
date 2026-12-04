@@ -1,11 +1,13 @@
+import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 import psutil
 import pytest
-from conftest import EXIT0, EXIT3, PY, SLEEPER, TREE, prog, wait_until
+from conftest import BREAKABLE, EXIT0, EXIT3, PY, SLEEPER, TREE, prog, wait_until
 
 from noct_launch import manager
 from noct_launch.manager import Manager, clean_env, default_cwd
@@ -341,3 +343,180 @@ def test_log_strips_ansi_escapes(mgr):
         b"\x1b[32m[INFO]\x1b[0m setup plugin\n\x1b]0;title\x07plain\n"
     )
     assert mgr.read_log(p.id) == "[INFO] setup plugin\nplain\n"
+
+
+# ---- ランチャーの終了に巻き込まない・再接続 ----------------------------------
+
+
+def _kill_tree(pid: int) -> None:
+    try:
+        root = psutil.Process(pid)
+        procs = [root, *root.children(recursive=True)]
+    except psutil.Error:
+        return
+    for p in procs:
+        try:
+            p.kill()
+        except psutil.Error:
+            pass
+
+
+def _start_in_other_launcher(home: Path, command: str) -> tuple[str, int]:
+    """別プロセスのランチャーでプログラムを起動し、そのランチャーを強制終了する。
+
+    (プログラムの id, 子の PID) を返す。子は動き続けている想定。
+    """
+    code = (
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "from noct_launch.manager import Manager, ProgramIn\n"
+        f"m = Manager(Path({str(home)!r}))\n"
+        f"p = m.create(ProgramIn(name='t', command={command!r}))\n"
+        "m.start(p.id)\n"
+        "print(p.id, m.status(p.id)['pid'], flush=True)\n"
+        "time.sleep(600)\n"
+    )
+    launcher = subprocess.Popen(
+        [sys.executable, "-c", code], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        pid, child = launcher.stdout.readline().split()
+    finally:
+        launcher.kill()  # TerminateProcess: 終了処理の走らない強制終了
+        launcher.wait()
+        launcher.stdout.close()
+    return pid, int(child)
+
+
+def test_graceful_stop_reaches_own_console(mgr, monkeypatch):
+    """子を専用コンソールで起動しても、停止時の CTRL_BREAK が届き、
+    いきなり強制終了せずに後片付けの機会を与えられること。
+    """
+    monkeypatch.setattr(manager, "STOP_TIMEOUT", 20)
+    p = mgr.create(prog(BREAKABLE))
+    mgr.start(p.id)
+    wait_until(lambda: "ready" in mgr.read_log(p.id))
+    t0 = time.monotonic()
+    mgr.stop(p.id)
+    assert time.monotonic() - t0 < 10  # タイムアウト待ちの強制終了ではない
+    assert "got break" in mgr.read_log(p.id)
+
+
+def test_survives_launcher_kill_and_reattaches(tmp_path, monkeypatch):
+    """ランチャーが強制終了されても子は動き続け、次に起動したランチャーが
+    同じプロセスを実行中として引き継ぎ、穏やかに停止できること。
+    """
+    monkeypatch.setattr(manager, "STOP_TIMEOUT", 20)
+    pid, child = _start_in_other_launcher(tmp_path, BREAKABLE)
+    try:
+        assert psutil.pid_exists(child)
+        m = Manager(tmp_path)
+        st = m.status(pid)
+        assert st["state"] == "running" and st["pid"] == child
+        assert st["uptime"] >= 0
+        wait_until(lambda: "ready" in m.read_log(pid))
+
+        m.stop(pid)
+        assert m.status(pid)["state"] == "stopped"
+        assert "got break" in m.read_log(pid)
+        assert not psutil.pid_exists(child)
+        # 止めたものは次の起動で再接続しない
+        assert json.loads((tmp_path / "runs.json").read_text(encoding="utf-8")) == {}
+    finally:
+        _kill_tree(child)
+
+
+def test_reattached_program_reports_exit_code(tmp_path):
+    """引き継いだプロセスが自分で終了したときも、正常終了と異常終了を区別できること。"""
+    flag = tmp_path / "quit.flag"
+    cmd = (
+        f'{PY} -c "import os,sys,time; '
+        f"[time.sleep(0.1) for _ in iter(lambda: os.path.exists({str(flag)!r}), True)]; "
+        f'sys.exit(3)"'
+    )
+    pid, child = _start_in_other_launcher(tmp_path, cmd)
+    try:
+        m = Manager(tmp_path)
+        assert m.status(pid)["state"] == "running"
+        flag.touch()
+        st = wait_until(lambda: (s := m.status(pid))["state"] != "running" and s)
+        assert st == {"state": "crashed", "exit_code": 3}
+    finally:
+        _kill_tree(child)
+
+
+def _write_runs(home: Path, data) -> None:
+    text = data if isinstance(data, str) else json.dumps(data)
+    (home / "runs.json").write_text(text, encoding="utf-8")
+
+
+def test_reattach_rejects_reused_or_dead_pid(tmp_path):
+    """記録した PID が別のプロセスに使い回されていたり、既に終了していたりする場合に、
+    無関係なプロセスを自分のものとして扱わない(停止で殺さない)こと。
+    """
+    m = Manager(tmp_path)
+    alive, dead = (m.create(prog(SLEEPER, name=n)).id for n in ("alive", "dead"))
+    # 既に終了したプロセス(PID と作成時刻は終了前に控える)
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone_ct = psutil.Process(gone.pid).create_time()
+    gone.wait()
+    me = psutil.Process()
+    _write_runs(
+        tmp_path,
+        {
+            # 生きているが作成時刻が違う = PID の使い回し(ここではテスト自身)
+            alive: {
+                "pid": me.pid,
+                "create_time": me.create_time() - 100,
+                "started_at": 0,
+            },
+            dead: {"pid": gone.pid, "create_time": gone_ct, "started_at": 0},
+        },
+    )
+
+    m2 = Manager(tmp_path)
+    assert m2.status(alive)["state"] == "stopped"
+    assert m2.status(dead)["state"] == "stopped"
+    m2.stop_all()  # 管理下にないので何も起きない
+    assert me.is_running()
+    assert json.loads((tmp_path / "runs.json").read_text(encoding="utf-8")) == {}
+
+
+@pytest.mark.parametrize(
+    "data",
+    ["not json", [1, 2], {"x": "y"}, {"__id__": {"pid": "a"}}, {"__id__": {}}],
+)
+def test_broken_runs_file_does_not_block_startup(tmp_path, data):
+    """再接続用の記録が壊れていても、ランチャーが起動できなくならないこと。"""
+    pid = Manager(tmp_path).create(prog(SLEEPER)).id
+    if isinstance(data, dict) and "__id__" in data:
+        data = {pid: data["__id__"]}
+    _write_runs(tmp_path, data)
+    assert Manager(tmp_path).status(pid)["state"] == "stopped"
+
+
+def test_log_files_are_read_in_time_order(mgr):
+    """旧形式(日付なし・日付別)と起動ごとのログが混在しても、時系列順につながって読めること。"""
+    p = mgr.create(prog(EXIT0))
+    (mgr.log_dir / f"{p.id}.log").write_bytes(b"legacy\n")
+    mgr.log_path(p.id, "2026-01-01_120000").write_bytes(b"run1\n")
+    mgr.log_path(p.id, "2026-01-01").write_bytes(b"daily\n")
+    mgr.log_path(p.id, "2026-01-02_090000").write_bytes(b"run2\n")
+    assert mgr.read_log(p.id) == "legacy\ndaily\nrun1\nrun2\n"
+
+
+def test_each_start_writes_new_log_file(mgr, monkeypatch):
+    """ログを起動ごとのファイルに分け、前回の実行のログを上書きしないこと。"""
+    stamps = iter(["2026-01-01_000001", "2026-01-01_000002"])
+    orig = mgr.log_path
+    monkeypatch.setattr(
+        mgr, "log_path", lambda pid, s=None: orig(pid, s or next(stamps))
+    )
+    p = mgr.create(prog(EXIT0))
+    for _ in range(2):
+        mgr.start(p.id)
+        wait_until(lambda: mgr.status(p.id)["state"] != "running")
+    files = sorted(f.name for f in mgr.log_dir.glob(f"{p.id}.*.log"))
+    assert files == [f"{p.id}.2026-01-01_000001.log", f"{p.id}.2026-01-01_000002.log"]
+    # 起動行にもコマンド文字列(print('bye'))が出るので、行全体の一致で数える
+    assert mgr.read_log(p.id).splitlines().count("bye") == 2

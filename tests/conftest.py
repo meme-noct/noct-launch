@@ -17,12 +17,19 @@ TREE = (
 )
 EXIT0 = f"{PY} -c \"print('bye')\""
 EXIT3 = f'{PY} -c "import sys; sys.exit(3)"'
+# CTRL_BREAK を受けたら印を出して正常終了する(穏やかな停止が届いたかの確認用)
+BREAKABLE = (
+    f'{PY} -c "import signal,sys,time; '
+    f"signal.signal(signal.SIGBREAK, lambda *a: (print('got break', flush=True), "
+    f"sys.exit(0))); print('ready', flush=True); "
+    f'[time.sleep(0.1) for _ in iter(int, 1)]"'
+)
 
 
 @pytest.fixture(autouse=True)
 def _short_stop_timeout(monkeypatch):
-    """停止待ちの30秒を縮める。SLEEPER などは CTRL_BREAK で止まらず、
-    毎回の停止テストが 30 秒待たされてテスト全体が極端に遅くなるのを防ぐ。
+    """停止待ちの30秒を縮める。CTRL_BREAK が届かない・無視するプログラムがあると、
+    停止テストのたびに 30 秒待たされてテスト全体が極端に遅くなるのを防ぐ。
     """
     monkeypatch.setattr(manager, "STOP_TIMEOUT", 0.5)
 

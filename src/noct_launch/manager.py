@@ -9,7 +9,6 @@ import math
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -21,8 +20,8 @@ from pathlib import Path
 import psutil
 from pydantic import BaseModel, Field, field_validator
 
-from . import foreground
-from .jobobject import JobObject
+from . import foreground, winproc
+from .winproc import AttachedProcess
 
 # ログの保存日数(これより古い日付別ログは削除する)
 LOG_RETENTION_DAYS = 14
@@ -43,6 +42,10 @@ HISTORY_LEN = 60  # samples kept per program
 SAMPLE_INTERVAL = 2.0  # seconds
 NCPU = psutil.cpu_count() or 1
 STOP_TIMEOUT = 30.0  # 穏やかな停止(CTRL_BREAK)を待つ秒数。超えたら強制終了
+# 再接続時に、保存したプロセス作成時刻と一致とみなす誤差(秒)。
+# 同じ値を同じ API で読むので本来は完全一致する。PID の使い回しを見分けるためのもの
+CREATE_TIME_TOLERANCE = 0.01
+_ERROR_ACCESS_DENIED = 5
 
 
 # ターミナル用のエスケープシーケンス(色指定などの CSI と、タイトル設定などの OSC)。
@@ -127,6 +130,13 @@ class Program(ProgramIn):
     order: int = 0
 
 
+def _write_json(path: Path, data: object) -> None:
+    # 書き込み途中で落ちても壊れたファイルが残らないよう、一時ファイルから置き換える
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
 def _coerce_order(v: object) -> float:
     """programs.json の order を並べ替え用の数値にする。使えない値は末尾扱い(inf)。"""
     if isinstance(v, bool) or not isinstance(v, int | float):
@@ -136,8 +146,11 @@ def _coerce_order(v: object) -> float:
 
 @dataclass
 class Run:
-    proc: subprocess.Popen
+    # 今回の起動で立ち上げたものは Popen、前回の起動から引き継いだものは AttachedProcess
+    proc: subprocess.Popen | AttachedProcess
     started_at: float
+    # 再接続時の本人確認用(runs.json に保存する)。取得できなければ None で、保存しない
+    create_time: float | None = None
     stopping: bool = False
     # pid -> Process。CPU 使用率の計測に使い回す(_sample_one 参照)
     ps_cache: dict[int, psutil.Process] = field(default_factory=dict)
@@ -154,15 +167,17 @@ class Manager:
     def __init__(self, home: Path | None = None) -> None:
         self.home = home or default_home()
         self.config_file = self.home / "programs.json"
+        # 実行中のプログラムの記録。ランチャーを起動し直したときの再接続に使う
+        self.runs_file = self.home / "runs.json"
         self.log_dir = self.home / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.purge_logs()
         self._lock = threading.RLock()
         self._programs: dict[str, Program] = {}
         self._runs: dict[str, Run] = {}
-        self._job = JobObject()
         self._stop_evt = threading.Event()
         self._load()
+        self._load_runs()
 
     # ---- config -------------------------------------------------------
     def _load(self) -> None:
@@ -187,9 +202,71 @@ class Manager:
     def _save(self) -> None:
         self._renumber()
         data = [p.model_dump() for p in self._programs.values()]
-        tmp = self.config_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.config_file)
+        _write_json(self.config_file, data)
+
+    # ---- runs (再接続用の記録) ----------------------------------------
+    def _load_runs(self) -> None:
+        """前回の起動から動き続けているプログラムを、再び管理下に置く。
+
+        PID は使い回されるので、プロセス作成時刻も一致したものだけを本人とみなす。
+        記録が壊れていても起動は止めない(再接続できないだけ)。
+        """
+        try:
+            data = json.loads(self.runs_file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        with self._lock:
+            for pid, rec in data.items():
+                if pid not in self._programs:
+                    continue
+                try:
+                    run = self._reattach(
+                        int(rec["pid"]),
+                        float(rec["create_time"]),
+                        float(rec["started_at"]),
+                    )
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if run:
+                    self._runs[pid] = run
+            self._save_runs()  # 再接続できなかった記録を消す
+
+    @staticmethod
+    def _reattach(os_pid: int, create_time: float, started_at: float) -> Run | None:
+        # 先にハンドルを開く。開いている間は PID が使い回されないので、
+        # その後の作成時刻の照合が確かになる
+        proc = AttachedProcess.open(os_pid)
+        if not proc:
+            return None
+        try:
+            actual = psutil.Process(os_pid).create_time()
+        except psutil.Error:
+            actual = None
+        if (
+            proc.poll() is not None
+            or actual is None
+            or abs(actual - create_time) > CREATE_TIME_TOLERANCE
+        ):
+            proc.close()
+            return None
+        return Run(proc=proc, started_at=started_at, create_time=create_time)
+
+    def _save_runs(self) -> None:
+        with self._lock:
+            data = {
+                pid: {
+                    "pid": r.proc.pid,
+                    "create_time": r.create_time,
+                    "started_at": r.started_at,
+                }
+                for pid, r in self._runs.items()
+                if r.create_time is not None and r.proc.poll() is None
+            }
+            _write_json(self.runs_file, data)
 
     def list(self) -> list[Program]:
         with self._lock:
@@ -231,23 +308,33 @@ class Manager:
             self._programs.pop(pid, None)
             self._runs.pop(pid, None)
             self._save()
+            self._save_runs()
 
     # ---- lifecycle ----------------------------------------------------
-    def log_path(self, pid: str, day: str | None = None) -> Path:
-        # ログは日付ごとのファイル(logs/<id>.YYYY-MM-DD.log)に分ける
-        return self.log_dir / f"{pid}.{day or time.strftime('%Y-%m-%d')}.log"
+    def log_path(self, pid: str, stamp: str | None = None) -> Path:
+        """ログファイルのパス。起動ごとに logs/<id>.<YYYY-MM-DD_HHMMSS>.log を作る。
+
+        子がランチャーを介さずファイルへ直接書く(ランチャーが終了しても書き続け
+        られるように)ため、実行中にファイルを切り替えることはできない。
+        """
+        return self.log_dir / f"{pid}.{stamp or time.strftime('%Y-%m-%d_%H%M%S')}.log"
 
     def _log_files(self, pid: str) -> list[Path]:
-        """古い順のログファイル一覧。日付なしの旧形式(<id>.log)は最も古い扱い。"""
-        files = sorted(self.log_dir.glob(f"{pid}.????-??-??.log"))
+        """古い順のログファイル一覧。日付なしの旧形式(<id>.log)は最も古い扱い。
+
+        旧形式の日付別(<id>.YYYY-MM-DD.log)と起動ごと(<id>.YYYY-MM-DD_HHMMSS.log)は
+        名前順がそのまま時系列になる(同じ日なら '.' < '_' で日付別が先)。
+        """
+        files = sorted(self.log_dir.glob(f"{pid}.????-??-??*.log"))
         legacy = self.log_dir / f"{pid}.log"
         return ([legacy] if legacy.exists() else []) + files
 
     def purge_logs(self) -> None:
         """保存期間(LOG_RETENTION_DAYS)を過ぎたログを削除する。
 
-        最終更新時刻で判定する。日付別ファイルはその日の最後の書き込みが基準になり、
-        削除済みプログラムのログも同じ基準で消える。
+        最終更新時刻で判定する。各ファイルの最後の書き込みが基準になり、
+        削除済みプログラムのログも同じ基準で消える。実行中の子が開いているファイルは
+        削除に失敗するので、そのまま残る。
         """
         limit = time.time() - LOG_RETENTION_DAYS * 86400
         for path in self.log_dir.glob("*.log"):
@@ -257,37 +344,6 @@ class Manager:
             except OSError:  # 他で開かれている等。次回の掃除で再試行する
                 pass
 
-    def _pump_log(self, pid: str, command: str, proc: subprocess.Popen) -> None:
-        """子の出力をパイプから読み、日付別のログファイルへ書く(0時でファイルが替わる)。
-
-        子の stdout にファイルを直接渡すと、実行中は 0 時を跨いでも切り替えられない。
-        そのため一度パイプで受けてから自前で書く。パイプは、孫が掴んでいる間は
-        閉じないので、スレッドはデーモンにして子の終了とは独立に走らせる。
-        """
-        day = ""
-        log = None
-        try:
-            stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-            first = f"\n===== start {stamp}: {command}\n".encode()
-            chunk = first
-            while chunk:
-                today = time.strftime("%Y-%m-%d")
-                if today != day:
-                    if log:
-                        log.close()
-                    log = open(self.log_path(pid, today), "ab")  # noqa: SIM115
-                    if day:
-                        self.purge_logs()
-                    day = today
-                log.write(chunk)
-                log.flush()
-                chunk = proc.stdout.read1(65536)  # type: ignore[union-attr]
-        except (OSError, ValueError):
-            pass
-        finally:
-            if log:
-                log.close()
-
     def start(self, pid: str) -> None:
         with self._lock:
             prog = self.get(pid)
@@ -296,7 +352,7 @@ class Manager:
                 raise RuntimeError("already running")
 
             # Python の子プロセスがすぐログを出すように PYTHONUNBUFFERED を注入する。
-            # PYTHONIOENCODING は、パイプ接続の stdout/stderr がロケール(CP932)になり、
+            # PYTHONIOENCODING は、ファイルへの stdout/stderr がロケール(CP932)になり、
             # 絵文字などで UnicodeEncodeError(logging の --- Logging error ---)に
             # なるのを防ぐ。ログは UTF-8 優先で読むのでそのまま表示できる。
             env = {
@@ -304,30 +360,62 @@ class Manager:
                 "PYTHONUNBUFFERED": "1",
                 "PYTHONIOENCODING": "utf-8",
             }
-            # CTRL_BREAK_EVENT で穏やかに止めるため、独立したプロセスグループにする
-            flags = subprocess.CREATE_NEW_PROCESS_GROUP
-            # CREATE_NO_WINDOW を付けると子が別コンソールになり CTRL_BREAK_EVENT が
-            # 届かなくなる。そのため、自前のコンソールがないとき(pythonw)だけ付ける。
-            # (tray.py は非表示コンソールを確保するので、ここでは付かない)
-            if not ctypes.windll.kernel32.GetConsoleWindow():
-                flags |= subprocess.CREATE_NO_WINDOW
+            started_at = time.time()
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started_at))
+            # 子の出力はファイルへ直接書かせる。パイプで受けると、ランチャーが
+            # 終了したときに子の書き込みが失敗し、子が落ちることがあるため
+            with open(self.log_path(pid), "ab") as log:
+                log.write(f"\n===== start {stamp}: {prog.command}\n".encode())
+                log.flush()
+                proc = self._spawn(prog.command, env, log)
+            try:
+                create_time = psutil.Process(proc.pid).create_time()
+            except psutil.Error:  # 既に終了している。再接続の対象にしない
+                create_time = None
+            self._runs[pid] = Run(
+                proc=proc, started_at=started_at, create_time=create_time
+            )
+            self._save_runs()
 
+    @staticmethod
+    def _spawn(command: str, env: dict[str, str], log) -> subprocess.Popen:
+        """ランチャーの終了に巻き込まれない形で子を起動する。
+
+        - CREATE_NO_WINDOW: 子に専用の(ウィンドウのない)コンソールを持たせる。
+          ランチャーのコンソールを共有すると、ランチャーの終了やコンソールを閉じた
+          ときに子も終了する。停止時の CTRL_BREAK は winproc.send_ctrl_break で送る。
+        - CREATE_NEW_PROCESS_GROUP: CTRL_BREAK をこのツリーだけに送るため。
+        - CREATE_BREAKAWAY_FROM_JOB: ランチャー自身が KILL_ON_JOB_CLOSE の Job に
+          入っていた場合(起動元のツールによる)に、そこから抜けるため。
+          Job が抜けることを許していなければ付けずに起動し直し、その旨をログに書く。
+        """
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+
+        def popen(extra: int) -> subprocess.Popen:
             # command は1つの文字列のまま渡す(Windows のコマンドライン解釈に
             # 従い、シェルは使わない)
-            proc = subprocess.Popen(
-                prog.command,
-                cwd=default_cwd(prog.command),
+            return subprocess.Popen(
+                command,
+                cwd=default_cwd(command),
                 env=env,
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
+                stdout=log,
                 stderr=subprocess.STDOUT,
-                creationflags=flags,
+                creationflags=flags | extra,
             )
-            threading.Thread(
-                target=self._pump_log, args=(pid, prog.command, proc), daemon=True
-            ).start()
-            self._job.assign(int(proc._handle))  # type: ignore[attr-defined]
-            self._runs[pid] = Run(proc=proc, started_at=time.time())
+
+        try:
+            return popen(subprocess.CREATE_BREAKAWAY_FROM_JOB)
+        except OSError as e:
+            if getattr(e, "winerror", None) != _ERROR_ACCESS_DENIED:
+                raise
+        proc = popen(0)
+        log.write(
+            "===== (注意) ランチャーが Job Object から抜けられないため、"
+            "ランチャーの終了時に一緒に終了する可能性があります\n".encode()
+        )
+        log.flush()
+        return proc
 
     def stop(self, pid: str) -> None:
         with self._lock:
@@ -339,12 +427,9 @@ class Manager:
         # 孤児になった孫プロセスを children() で辿れず取りこぼす。
         victims = self._tree(run.proc.pid)
         if run.proc.poll() is None:
-            # 子に届くのは、こちらにコンソールがあるときだけ。pythonw で
-            # コンソールがないと何も起きず、timeout 待ちのあと強制終了になる。
-            try:
-                run.proc.send_signal(signal.CTRL_BREAK_EVENT)
-            except Exception:  # noqa: S110, BLE001 送れなくても後段の wait/kill で止まる
-                pass
+            # 子は専用コンソールにいるので、補助プロセス経由で送る。
+            # 送れなくても後段の wait / kill で止まる
+            winproc.send_ctrl_break(run.proc.pid)
             try:
                 run.proc.wait(timeout=STOP_TIMEOUT)
             except subprocess.TimeoutExpired:
@@ -359,15 +444,20 @@ class Manager:
             run.proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             pass
+        self._save_runs()
 
     def restart(self, pid: str) -> None:
         self.stop(pid)
         self.start(pid)
 
     def stop_all(self) -> None:
-        self._stop_evt.set()
+        """すべて停止する。ランチャーの終了時には呼ばない(管理対象は動かし続ける)。"""
         for pid in list(self._runs):
             self.stop(pid)
+
+    def close(self) -> None:
+        """ランチャーの終了処理。計測スレッドを止めるだけで、プログラムには触れない。"""
+        self._stop_evt.set()
 
     @staticmethod
     def _tree(root_pid: int) -> list[psutil.Process]:
@@ -425,7 +515,12 @@ class Manager:
         run.mem.append(mem)
 
     def sampler_loop(self) -> None:
+        day = time.strftime("%Y-%m-%d")
         while not self._stop_evt.wait(SAMPLE_INTERVAL):
+            # 常駐し続けても古いログが溜まらないよう、日付が変わったら掃除する
+            if (today := time.strftime("%Y-%m-%d")) != day:
+                day = today
+                self.purge_logs()
             with self._lock:
                 runs = [r for r in self._runs.values() if r.proc.poll() is None]
             for r in runs:

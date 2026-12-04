@@ -73,7 +73,8 @@ async def lifespan(app: FastAPI):
     t = threading.Thread(target=manager.sampler_loop, daemon=True)
     t.start()
     yield
-    manager.stop_all()
+    # 管理下のプログラムは止めない(次の起動で runs.json から再接続する)
+    manager.close()
 
 
 app = FastAPI(title="noct-launch", lifespan=lifespan, docs_url=None, redoc_url=None)

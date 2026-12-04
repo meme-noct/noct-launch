@@ -162,3 +162,28 @@ def test_bad_command_reports_400(client):
         "/api/programs", json={"name": "b", "command": "no-such-exe-xyz"}
     ).json()
     assert client.post(f"/api/programs/{p['id']}/start").status_code == 400
+
+
+def test_shutdown_leaves_programs_running(tmp_path, monkeypatch):
+    """ランチャー(アプリ)を終了しても、起動中のプログラムを止めないこと。
+    次に起動したランチャーが同じプロセスを引き継げること。
+    """
+    import psutil
+
+    monkeypatch.setenv("NOCT_LAUNCH_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        c.get(f"/?token={TOKEN}")
+        p = c.post("/api/programs", json={"name": "s", "command": SLEEPER}).json()
+        child = c.post(f"/api/programs/{p['id']}/start").json()["pid"]
+    try:
+        assert psutil.pid_exists(child)
+        with TestClient(app, base_url="http://127.0.0.1") as c:
+            c.get(f"/?token={TOKEN}")
+            got = c.get("/api/programs").json()[0]
+            assert got["state"] == "running" and got["pid"] == child
+            c.post(f"/api/programs/{p['id']}/stop")
+    finally:
+        try:
+            psutil.Process(child).kill()
+        except psutil.Error:
+            pass

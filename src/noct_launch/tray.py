@@ -14,27 +14,8 @@ from .app import login_url
 from .manager import default_home
 from .opener import open_when_ready
 
-SW_HIDE = 0
 MUTEX_NAME = "Local\\noct-launch-tray"
 ERROR_ALREADY_EXISTS = 183
-
-
-def ensure_hidden_console() -> None:
-    """非表示のコンソールを確保する。
-
-    コンソールがないと、停止時の CTRL_BREAK_EVENT が子プロセスに届かない。
-    コンソールを持っていればそのまま使い、なければ作って隠す。
-    これでコンソールがある扱いになるため、子に CREATE_NO_WINDOW も付かない
-    (manager.start 参照)。
-    """
-    k32 = ctypes.windll.kernel32
-    if k32.GetConsoleWindow():
-        return
-    if not k32.AllocConsole():
-        return
-    hwnd = k32.GetConsoleWindow()
-    if hwnd:
-        ctypes.windll.user32.ShowWindow(hwnd, SW_HIDE)
 
 
 def redirect_std_streams() -> None:
@@ -75,7 +56,6 @@ def main() -> None:
     # 「UIを開く」でも常にトークン付きで開く(Cookie が消えていても入れるように)
     url = login_url(args.port)
 
-    ensure_hidden_console()
     redirect_std_streams()
 
     # loopback のみ: 任意コマンドを実行できるアプリなので。
@@ -99,7 +79,7 @@ def main() -> None:
         webbrowser.open(url)
 
     def quit_app(icon: pystray.Icon, item=None) -> None:
-        # lifespan 終了時に stop_all が走る
+        # 管理下のプログラムは止めずに終了する(lifespan 参照)
         server.should_exit = True
         thread.join()
         icon.stop()
