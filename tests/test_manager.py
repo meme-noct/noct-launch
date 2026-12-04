@@ -10,7 +10,8 @@ import pytest
 from conftest import BREAKABLE, EXIT0, EXIT3, PY, SLEEPER, TREE, prog, wait_until
 
 from noct_launch import manager
-from noct_launch.manager import Manager, clean_env, default_cwd
+from noct_launch.manager import Manager
+from noct_launch.procutil import clean_env, default_cwd
 
 
 def test_crud_persists(tmp_path):
@@ -307,7 +308,7 @@ def test_default_cwd_helper(tmp_path):
 def test_log_decodes_mixed_utf8_and_oem(mgr):
     """UTF-8 と OEM コードページの行が混在しても、どちらも文字化けせず読めること。"""
     p = mgr.create(prog(EXIT0))
-    path = mgr.log_path(p.id)
+    path = mgr.logs.path(p.id)
     oem = "cp" + str(__import__("ctypes").windll.kernel32.GetOEMCP())
     # 自前の UTF-8 の行と、cmd.exe のような OEM コードページの行が混在するログ
     path.write_bytes(
@@ -322,15 +323,15 @@ def test_log_decodes_mixed_utf8_and_oem(mgr):
 def test_log_spans_days_and_purges_old(mgr):
     """日をまたぐログが続けて読め、保存期間を過ぎたファイルだけが削除されること。"""
     p = mgr.create(prog(EXIT0))
-    old = mgr.log_path(p.id, "2000-01-01")
-    prev = mgr.log_path(p.id, "2026-01-01")
+    old = mgr.logs.path(p.id, "2000-01-01")
+    prev = mgr.logs.path(p.id, "2026-01-01")
     old.write_bytes(b"old\n")
     prev.write_bytes(b"prev\n")
-    mgr.log_path(p.id).write_bytes(b"today\n")
+    mgr.logs.path(p.id).write_bytes(b"today\n")
     # 15日前のファイルだけ期限切れにする
     t = time.time() - 15 * 86400
     os.utime(old, (t, t))
-    mgr.purge_logs()
+    mgr.logs.purge()
     assert not old.exists()
     assert prev.exists()
     assert mgr.read_log(p.id) == "prev\ntoday\n"
@@ -339,7 +340,7 @@ def test_log_spans_days_and_purges_old(mgr):
 def test_log_strips_ansi_escapes(mgr):
     """ブラウザのログ表示に、色指定などのエスケープシーケンスがゴミとして出ないこと。"""
     p = mgr.create(prog(EXIT0))
-    mgr.log_path(p.id).write_bytes(
+    mgr.logs.path(p.id).write_bytes(
         b"\x1b[32m[INFO]\x1b[0m setup plugin\n\x1b]0;title\x07plain\n"
     )
     assert mgr.read_log(p.id) == "[INFO] setup plugin\nplain\n"
@@ -369,7 +370,8 @@ def _start_in_other_launcher(home: Path, command: str) -> tuple[str, int]:
     code = (
         "import sys, time\n"
         "from pathlib import Path\n"
-        "from noct_launch.manager import Manager, ProgramIn\n"
+        "from noct_launch.manager import Manager\n"
+        "from noct_launch.models import ProgramIn\n"
         f"m = Manager(Path({str(home)!r}))\n"
         f"p = m.create(ProgramIn(id='t', name='t', command={command!r}))\n"
         "m.start(p.id)\n"
@@ -498,25 +500,25 @@ def test_broken_runs_file_does_not_block_startup(tmp_path, data):
 def test_log_files_are_read_in_time_order(mgr):
     """旧形式(日付なし・日付別)と起動ごとのログが混在しても、時系列順につながって読めること。"""
     p = mgr.create(prog(EXIT0))
-    (mgr.log_dir / f"{p.id}.log").write_bytes(b"legacy\n")
-    mgr.log_path(p.id, "2026-01-01_120000").write_bytes(b"run1\n")
-    mgr.log_path(p.id, "2026-01-01").write_bytes(b"daily\n")
-    mgr.log_path(p.id, "2026-01-02_090000").write_bytes(b"run2\n")
+    (mgr.logs.dir / f"{p.id}.log").write_bytes(b"legacy\n")
+    mgr.logs.path(p.id, "2026-01-01_120000").write_bytes(b"run1\n")
+    mgr.logs.path(p.id, "2026-01-01").write_bytes(b"daily\n")
+    mgr.logs.path(p.id, "2026-01-02_090000").write_bytes(b"run2\n")
     assert mgr.read_log(p.id) == "legacy\ndaily\nrun1\nrun2\n"
 
 
 def test_each_start_writes_new_log_file(mgr, monkeypatch):
     """ログを起動ごとのファイルに分け、前回の実行のログを上書きしないこと。"""
     stamps = iter(["2026-01-01_000001", "2026-01-01_000002"])
-    orig = mgr.log_path
+    orig = mgr.logs.path
     monkeypatch.setattr(
-        mgr, "log_path", lambda pid, s=None: orig(pid, s or next(stamps))
+        mgr.logs, "path", lambda pid, s=None: orig(pid, s or next(stamps))
     )
     p = mgr.create(prog(EXIT0))
     for _ in range(2):
         mgr.start(p.id)
         wait_until(lambda: mgr.status(p.id)["state"] != "running")
-    files = sorted(f.name for f in mgr.log_dir.glob(f"{p.id}.*.log"))
+    files = sorted(f.name for f in mgr.logs.dir.glob(f"{p.id}.*.log"))
     assert files == [f"{p.id}.2026-01-01_000001.log", f"{p.id}.2026-01-01_000002.log"]
     # 起動行にもコマンド文字列(print('bye'))が出るので、行全体の一致で数える
     assert mgr.read_log(p.id).splitlines().count("bye") == 2

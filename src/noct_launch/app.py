@@ -16,7 +16,8 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel
 
-from .manager import Manager, ProgramIn
+from .manager import Manager
+from .models import ProgramIn
 from .templates import load_templates
 
 STATIC = Path(__file__).parent / "static"

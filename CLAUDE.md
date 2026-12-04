@@ -12,8 +12,12 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 - データ: `<repo>/data`(環境変数 `NOCT_LAUNCH_HOME` で変更)。ファイルの一覧は `docs/design.md`。
 ## 構成
 
-- `src/noct_launch/manager.py`: 中核。プログラム定義の保存・読み込み、プロセスの起動・停止、CPU・メモリの計測、ログ末尾の読み出し。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中のプログラムを2秒ごとに計測する。
-- `src/noct_launch/custom.py`: カスタム型の項目の補助(コマンドの実行とタイムアウト、統計の解釈、実行時の状態、`settings.toml` の読み込み)。Manager 側の `custom_loop` が(既定で)5秒ごとに状態コマンドを実行する。コマンドの取り決めと `programs.json` の形式は公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
+- `src/noct_launch/manager.py`: 中核。項目の保存・読み込み(`programs.json`)、`runs.json` による再接続、CLI のプロセスの起動・停止と CPU・メモリの計測、種類(CLI / カスタム型)ごとの処理の振り分け。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中のプログラムを2秒ごとに計測する。
+- `src/noct_launch/models.py`: 項目の定義(`Program` / `ProgramIn` / `Commands`)と ID の検証。
+- `src/noct_launch/logs.py`: ログファイル(`logs/`)の置き場所・一覧・掃除・改名・末尾の読み出しと、表示用のデコード(UTF-8 / OEM コードページの混在、ANSI の除去)。
+- `src/noct_launch/custom_controller.py`: カスタム型の操作(起動・停止・再起動をスレッドで実行)、状態の取得、統計のモニタ。`Manager.custom` から使う。`loop` が(既定で)5秒ごとに状態コマンドを実行する。
+- `src/noct_launch/custom.py`: カスタム型の補助(コマンドの実行とタイムアウト、統計の解釈、実行時の状態 `CustomState`、`settings.toml` の読み込み)。コマンドの取り決めと `programs.json` の形式は公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
+- `src/noct_launch/procutil.py`: 子プロセスを起動するときの補助(作業フォルダの既定値、ランチャーの venv を除いた環境変数)。
 - `src/noct_launch/templates.py`: カスタム型のテンプレートの読み込み(既定 + 利用者のファイルを id 単位で合わせる)。`/api/templates` が編集画面を開くたびに呼ぶ。placeholder の置換と pattern の検証はブラウザ側(`index.html`)。
 - `src/noct_launch/winproc.py`: ctypes による Windows のプロセス操作。再接続したプロセスを Popen と同じ形で扱う `AttachedProcess` と、別コンソールの子に CTRL_BREAK を送る補助プロセス(このファイル自体をスクリプトとして実行する)。
 - `src/noct_launch/app.py`: FastAPI の薄い層と、Host / Origin をチェックするミドルウェア。

@@ -9,8 +9,9 @@ import pytest
 from conftest import PY, SLEEPER, new_id, prog, wait_until
 from pydantic import ValidationError
 
-from noct_launch import custom, manager
-from noct_launch.manager import Commands, Manager, ProgramIn
+from noct_launch import custom, custom_controller, manager
+from noct_launch.manager import Manager
+from noct_launch.models import Commands, ProgramIn
 
 
 def pyc(code: str) -> str:
@@ -21,7 +22,7 @@ def pyc(code: str) -> str:
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     """フラグファイルの有無を「仮想環境が動いているか」に見立てたコマンド一式。"""
-    monkeypatch.setattr(manager, "WAIT_POLL_INTERVAL", 0.1)
+    monkeypatch.setattr(custom_controller, "WAIT_POLL_INTERVAL", 0.1)
     flag = tmp_path / "up.flag"
     f = repr(str(flag))
     cmds = {
@@ -64,7 +65,7 @@ def test_status_follows_exit_code(mgr, env):
     """
     flag, cmds = env
     p = mgr.create(custom_prog(cmds))
-    mgr.check_status(p.id)
+    mgr.custom.check_status(p.id)
     st = mgr.status(p.id)
     assert (st["state"], st["detail"], st["busy"], st["error"]) == (
         "stopped",
@@ -73,7 +74,7 @@ def test_status_follows_exit_code(mgr, env):
         "",
     )
     flag.touch()
-    mgr.check_status(p.id)
+    mgr.custom.check_status(p.id)
     st = mgr.status(p.id)
     assert st["state"] == "running" and st["detail"] == "Up"
 
@@ -88,13 +89,13 @@ def test_status_timeout_is_unknown_and_killed(mgr, tmp_path):
     """状態コマンドが固まっても、結果を「不明」とし、
     固まったプロセスを残さない(定期実行で溜まっていかない)こと。
     """
-    mgr.settings = replace(mgr.settings, check_timeout=0.5)
+    mgr.custom.settings = replace(mgr.custom.settings, check_timeout=0.5)
     pidfile = repr(str(tmp_path / "pid.txt"))
     hang = pyc(
         f"import os,time; open({pidfile},'w').write(str(os.getpid())); time.sleep(60)"
     )
     p = mgr.create(custom_prog({"start": "x", "stop": "x", "status": hang}))
-    mgr.check_status(p.id)
+    mgr.custom.check_status(p.id)
     assert mgr.status(p.id)["state"] == "unknown"
     child = int((tmp_path / "pid.txt").read_text())
     wait_until(lambda: not psutil.pid_exists(child), timeout=5)
@@ -103,9 +104,9 @@ def test_status_timeout_is_unknown_and_killed(mgr, tmp_path):
 def test_status_check_does_not_overlap(mgr, env):
     """前回の状態コマンドが終わる前に次を起動しないこと(遅いコマンドが溜まらないように)。"""
     p = mgr.create(custom_prog(env[1]))
-    _, st = mgr._custom(p.id)
+    st = mgr.custom.state(p.id)
     st.busy.add("status")  # 前回の実行がまだ終わっていない
-    mgr.check_status(p.id)
+    mgr.custom.check_status(p.id)
     assert st.state is None  # 実行されていない
 
 
@@ -137,7 +138,7 @@ def test_keeps_starting_until_status_is_running(mgr, env):
     (VM の ps1 が終わってから ssh が通るまでに「停止」と出さない)。
     待つのは上限まで。待っている間は停止などの操作を受け付けること。
     """
-    mgr.settings = replace(mgr.settings, transition_timeout=1.0)
+    mgr.custom.settings = replace(mgr.custom.settings, transition_timeout=1.0)
     _, cmds = env
     p = mgr.create(custom_prog(cmds, start=pyc("pass")))  # フラグを作らない
     mgr.start(p.id)
@@ -212,7 +213,7 @@ def test_stats_are_parsed_when_monitoring(mgr, env):
 
 def _fresh(mgr, p, **kw):
     """登録直後の「ランチャーの起動直後」扱いを終わらせ、モニタの自動切り替えを単独で試す。"""
-    _, st = mgr._custom(p.id)
+    st = mgr.custom.state(p.id)
     st.startup_until = 0.0
     for k, v in kw.items():
         setattr(st, k, v)
@@ -227,7 +228,7 @@ def test_monitor_is_off_by_default(mgr, env):
     flag.touch()
     p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
     _fresh(mgr, p)
-    mgr.check_status(p.id)
+    mgr.custom.check_status(p.id)
     st = mgr.status(p.id)
     assert st["state"] == "running" and st["monitor"] is False and "cpu" not in st
 
@@ -239,7 +240,7 @@ def test_monitor_turns_on_when_running_at_startup(mgr, env):
     flag, cmds = env
     flag.touch()
     p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
-    mgr.check_status(p.id)  # 登録直後 = 起動直後の時間内
+    mgr.custom.check_status(p.id)  # 登録直後 = 起動直後の時間内
     assert mgr.status(p.id)["monitor"] is True
     assert mgr.status(p.id)["cpu"] == 12.5
 
@@ -260,15 +261,15 @@ def test_monitor_turns_off_after_continuous_failure(mgr, env):
     止まった環境に対して統計コマンドを実行し続けないこと。
     一度取れ損ねただけでは外れないこと。
     """
-    mgr.settings = replace(mgr.settings, transition_timeout=0.5)
+    mgr.custom.settings = replace(mgr.custom.settings, transition_timeout=0.5)
     flag, cmds = env
     flag.touch()
     p = mgr.create(custom_prog(cmds, stats=pyc("import sys; sys.exit(1)")))
     _fresh(mgr, p, monitor=True)
-    mgr.check_status(p.id)
+    mgr.custom.check_status(p.id)
     assert mgr.status(p.id)["monitor"] is True  # まだ外さない
     time.sleep(0.6)
-    mgr.check_status(p.id)
+    mgr.custom.check_status(p.id)
     assert mgr.status(p.id)["monitor"] is False
 
 
@@ -292,7 +293,7 @@ def test_stopped_environment_does_not_count_as_stats(mgr, env):
     _, cmds = env  # フラグなし = 停止
     p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
     _fresh(mgr, p, arm_until=time.monotonic() + 30)
-    mgr.check_status(p.id)
+    mgr.custom.check_status(p.id)
     assert mgr.status(p.id)["monitor"] is False
 
 
@@ -407,7 +408,7 @@ def test_stop_command_is_optional(mgr, env):
     assert wait_idle(mgr, p.id)["state"] == "running"
     # 外から止められても、状態に反映される
     flag.unlink()
-    mgr.check_status(p.id)
+    mgr.custom.check_status(p.id)
     assert mgr.status(p.id)["state"] == "stopped"
 
 

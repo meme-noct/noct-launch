@@ -115,7 +115,7 @@ def test_rename_rejected_while_running(mgr):
         mgr.update(p.id, prog(SLEEPER, id="run2", name="changed"))
     assert mgr.get("run").name == "r"
     assert mgr.status("run")["state"] == "running"
-    assert all(f.name.startswith("run.") for f in mgr.log_dir.iterdir())
+    assert all(f.name.startswith("run.") for f in mgr.logs.dir.iterdir())
     mgr.stop(p.id)
     assert mgr.update(p.id, prog(SLEEPER, id="run2", name="r")).id == "run2"
 

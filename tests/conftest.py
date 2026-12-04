@@ -5,7 +5,8 @@ import time
 import pytest
 
 from noct_launch import manager
-from noct_launch.manager import Manager, ProgramIn
+from noct_launch.manager import Manager
+from noct_launch.models import ProgramIn
 
 PY = f'"{sys.executable}"'
 

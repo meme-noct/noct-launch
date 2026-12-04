@@ -15,9 +15,9 @@ import re
 import tomllib
 from pathlib import Path
 
+from .models import COMMAND_KEYS
+
 DEFAULT_FILE = Path(__file__).parent / "default_templates.toml"
-# manager.Commands のフィールド名と同じ
-COMMAND_KEYS = ("start", "stop", "restart", "status", "stats", "terminal", "log")
 
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # コマンド中のプレースホルダ。{{.State.Status}} のような他の記法は対象外

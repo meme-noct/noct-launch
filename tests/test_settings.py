@@ -6,7 +6,8 @@ import pytest
 from conftest import PY, wait_until
 
 from noct_launch.custom import Settings, load_settings
-from noct_launch.manager import Commands, Manager, ProgramIn
+from noct_launch.manager import Manager
+from noct_launch.models import Commands, ProgramIn
 
 
 def test_defaults_without_file(tmp_path):
@@ -93,8 +94,8 @@ def test_manager_reads_settings_from_home(tmp_path):
     (tmp_path / "settings.toml").write_text(
         "[custom]\nop_timeout = 7\n", encoding="utf-8"
     )
-    assert Manager(tmp_path).settings.op_timeout == 7.0
-    assert Manager(tmp_path / "other").settings.op_timeout == 180.0
+    assert Manager(tmp_path).custom.settings.op_timeout == 7.0
+    assert Manager(tmp_path / "other").custom.settings.op_timeout == 180.0
 
 
 def test_op_timeout_kills_hung_operation(tmp_path):
