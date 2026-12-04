@@ -51,7 +51,10 @@
 <body>
 <header>
   <h1>noct-launch</h1>
-  <button id="add">＋ 追加</button>
+  <div>
+    <label class="inline" title="無効にすると、起動・停止・再起動ボタンが押されたとき確認ダイアログを表示せずにそのまま実行します"><input type="checkbox" id="confirm-ops" checked> 起動/停止の確認を取る</label>
+    <button id="add">＋ 追加</button>
+  </div>
 </header>
 <div id="err"></div>
 <div id="list"></div>
@@ -319,7 +322,10 @@ $('#list').addEventListener('click', async ev => {
       await api('DELETE', `/api/programs/${id}`);
     }
     else if (a.startsWith('open-')) await api('POST', `/api/programs/${id}/${a}`);
-    else { b.disabled = true; await api('POST', `/api/programs/${id}/${a}`); }
+    else {
+      const label = { start: '起動', stop: '停止', restart: '再起動' }[a];
+      if (label && $('#confirm-ops').checked && !confirm(`「${p.name}」を${label}しますか?`)) return;
+      b.disabled = true; await api('POST', `/api/programs/${id}/${a}`); }
     $('#err').textContent = '';
   } catch (e) { $('#err').textContent = e.message; }
   refresh();
