@@ -9,12 +9,18 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 - 起動: `uv run noct-launch`(http://127.0.0.1:29831/ が開く。`--port N` でポート変更、`--no-browser` でブラウザを開かない)
 - テスト: `uv run pytest -q`。実際にプロセスを起動するので Windows 上でしか動かない。
 - Lint / 整形: `uv run ruff check .` と `uv run ruff format .`(dev 依存。`--fix` で自動修正)
-- データ: `<repo>/data`(`programs.json`、再接続用の `runs.json`、手で書く任意の設定 `settings.toml`(形式は公開仕様として `docs/settings.md`。変えるときは同じコミットで更新する)、`logs/<id>.YYYY-MM-DD_HHMMSS.log`。ログは起動ごとに分け、最終更新から14日で削除)。環境変数 `NOCT_LAUNCH_HOME` で変更できる。
+- データ: `<repo>/data`。環境変数 `NOCT_LAUNCH_HOME` で変更できる。
+  - `programs.json`: プログラム定義
+  - `runs.json`: 再接続用の実行記録
+  - `logs/<id>.YYYY-MM-DD_HHMMSS.log`: ログは起動ごとに分け、最終更新から14日で削除
+  - `settings.toml`: 設定。なければ起動時に雛形を自動生成。形式は公開仕様として `docs/settings.md`。変えるときは同じコミットで更新する
+  - `custom-templates.toml`: テンプレート定義。なければ既定をコメントアウトしたコピーを起動時に自動生成。形式は公開仕様として `docs/custom-templates.md`。既定は `src/noct_launch/default_templates.toml`。
 
 ## 構成
 
 - `src/noct_launch/manager.py`: 中核。プログラム定義の保存・読み込み、プロセスの起動・停止、CPU・メモリの計測、ログ末尾の読み出し。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中のプログラムを2秒ごとに計測する。
 - `src/noct_launch/custom.py`: カスタム型の項目の補助(コマンドの実行とタイムアウト、統計の解釈、実行時の状態、`settings.toml` の読み込み)。Manager 側の `custom_loop` が(既定で)5秒ごとに状態コマンドを実行する。コマンドの取り決めと `programs.json` の形式は公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
+- `src/noct_launch/templates.py`: カスタム型のテンプレートの読み込み(既定 + 利用者のファイルを id 単位で合わせる)。`/api/templates` が編集画面を開くたびに呼ぶ。placeholder の置換と pattern の検証はブラウザ側(`index.html`)。
 - `src/noct_launch/winproc.py`: ctypes による Windows のプロセス操作。再接続したプロセスを Popen と同じ形で扱う `AttachedProcess` と、別コンソールの子に CTRL_BREAK を送る補助プロセス(このファイル自体をスクリプトとして実行する)。
 - `src/noct_launch/app.py`: FastAPI の薄い層と、Host / Origin をチェックするミドルウェア。
 - `src/noct_launch/tray.py`: タスクトレイ常駐版(`noct-launch-tray`、gui-scripts なのでコンソールなしで起動する。`--port N` のみ)。uvicorn をスレッドで動かし、メインスレッドは pystray。ミューテックスで二重起動を防ぐ。

@@ -51,6 +51,40 @@ def _positive(v: object) -> float | None:
     return float(v) if math.isfinite(v) and v > 0 else None
 
 
+def settings_template() -> str:
+    """自動生成する settings.toml の中身。全部コメントアウトした既定値(読んでも既定のまま)。"""
+    d = Settings()
+    return f"""\
+# noct-launch の設定。形式と各キーの意味は docs/settings.md を参照。
+# このファイルはランチャーの起動時に1回だけ読みます。変えたら再起動してください。
+# 変えたいキーの行頭の # を外して、値を書き換えます(値はすべて秒)。
+
+[custom]
+# 起動・停止・再起動コマンドのタイムアウト(UAC の承認待ちを含む)
+# op_timeout = {d.op_timeout:g}
+# 状態・統計・ログコマンドのタイムアウト
+# check_timeout = {d.check_timeout:g}
+# 状態・統計を取得する間隔
+# check_interval = {d.check_interval:g}
+# 操作の直後に「起動中」「停止中」と表示し続ける上限(統計のモニタの自動切り替えの時間にも使う)
+# transition_timeout = {d.transition_timeout:g}
+"""
+
+
+def ensure_settings_file(path: Path) -> None:
+    """settings.toml がなければ、既定値をコメントで書いた雛形を作る。
+
+    あるファイル(空でも)には触れない。作れなくても起動は止めない。
+    """
+    try:
+        with path.open("x", encoding="utf-8", newline="\n") as f:
+            f.write(settings_template())
+    except FileExistsError:
+        pass
+    except OSError as e:
+        log.warning("%s を作れませんでした(なくても動きます): %s", path, e)
+
+
 def load_settings(path: Path) -> Settings:
     """settings.toml を読む。ファイルがなければ既定値。
 

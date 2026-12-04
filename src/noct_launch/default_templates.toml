@@ -1,0 +1,72 @@
+# 既定のカスタム型テンプレート。形式と書き方は docs/custom-templates.md を参照。
+#
+# このファイルは書き換えないでください(アップデート時に上書きされます)。変更・追加の際は
+# data/custom-templates.toml に同じ形式で書きます。デフォルトテンプレートと同じ id の項目があるときは、ユーザー設定が優先されます。
+#
+# コマンドは、エスケープ不要のリテラル文字列 '''...''' で記述しています。
+
+[[template]]
+id = "hyperv"
+label = "Hyper-V(起動は ps1、停止は Stop-VM、どちらも UAC で昇格。状態取得などは ssh)"
+
+  [[template.placeholder]]
+  name = "ps1"
+  label = "起動用 ps1 のフルパス(UAC で昇格して実行します。管理者だけが書き込める場所に置いてください)"
+  example = 'C:\Program Files\vm-scripts\start-dev.ps1'
+  pattern = '''^[A-Za-z]:\\[^"'`$]+\.[Pp][Ss]1$'''
+  error = 'ps1 は C:\...\xxx.ps1 の形のフルパスで、引用符や $ を含まないものにしてください'
+
+  [[template.placeholder]]
+  name = "vm"
+  label = "VM 名(Hyper-V マネージャーでの名前。停止に使います。UAC で昇格して Stop-VM を実行します)"
+  example = "dev-vm"
+  # VM 名は空白や日本語を含みうるので広く許可するが、引用符で括れなくなるものは禁止する
+  # (連続した空白は、起動したプロセスのコマンドラインの解釈で1つにまとまってしまうので不可)
+  pattern = '''^(?!.*\s\s)[^"'`$\\\x00-\x1f]+$'''
+  error = "VM 名には、引用符・バッククォート・$・バックスラッシュ・連続した空白は使えません"
+
+  [[template.placeholder]]
+  name = "host"
+  label = "ssh の接続先(鍵認証。ホスト鍵は known_hosts に登録しておく)"
+  example = "user@dev-vm.mshome.net"
+  pattern = '^[A-Za-z0-9_.@-]+$'
+  error = "ssh の接続先は user@host の形で、英数字と _ . @ - だけにしてください"
+
+  [template.commands]
+  # UAC で昇格して ps1 を実行し、その終了コードを返す(UAC をキャンセルすると失敗になる)
+  start = '''powershell -NoProfile -Command "$p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \"{{ps1}}\"'; exit $p.ExitCode"'''
+  # 起動と同じく UAC で昇格して Stop-VM(ゲストへの穏やかなシャットダウン。統合サービスが必要)を
+  # 実行する。止まりきるまで戻らない。失敗(UAC のキャンセルを含む)は終了コードで分かる
+  stop = '''powershell -NoProfile -Command "$p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -Command Stop-VM -Name ''{{vm}}'' -ErrorAction Stop'; exit $p.ExitCode"'''
+  status = 'ssh -o BatchMode=yes -o ConnectTimeout=3 {{host}} true'
+  # ゲスト(Linux)の中から見た CPU 使用率(1秒間)と、使用中のメモリ(MemTotal - MemAvailable)
+  stats = '''ssh -o BatchMode=yes -o ConnectTimeout=3 {{host}} "{ head -1 /proc/stat; sleep 1; head -1 /proc/stat; cat /proc/meminfo; } | awk '/^cpu /{t=0;for(i=2;i<=NF;i++)t+=$i;if(n++){dt=t-pt;di=$5-pi}pt=t;pi=$5} /^MemTotal:/{mt=$2} /^MemAvailable:/{ma=$2} END{printf \"{%ccpu%c:%.1f,%cmem%c:%d}\n\",34,34,(dt?100*(dt-di)/dt:0),34,34,(mt-ma)*1024}'"'''
+  terminal = 'wt ssh {{host}}'
+
+[[template]]
+id = "docker"
+label = "WSL 上の docker コンテナ"
+
+  [[template.placeholder]]
+  name = "distro"
+  label = "WSL のディストロ名"
+  default = "Ubuntu"
+  pattern = '^[A-Za-z0-9_.-]+$'
+  error = "ディストロ名は英数字と _ . - だけにしてください"
+
+  [[template.placeholder]]
+  name = "container"
+  label = "コンテナ名"
+  pattern = '^[A-Za-z0-9_.-]+$'
+  error = "コンテナ名は英数字と _ . - だけにしてください"
+
+  [template.commands]
+  start = 'wsl -d {{distro}} -e docker start {{container}}'
+  stop = 'wsl -d {{distro}} -e docker stop {{container}}'
+  restart = 'wsl -d {{distro}} -e docker restart {{container}}'
+  # 状態名(running / exited など)を出し、running でなければ 1 で終わる
+  # ({{.State.Status}} は docker の記法で、placeholder ではないのでそのまま残る)
+  status = '''wsl -d {{distro}} -e sh -c "s=$(docker inspect -f '{{.State.Status}}' {{container}}) || exit 1; echo $s; [ $s = running ]"'''
+  stats = '''wsl -d {{distro}} -e docker stats --no-stream --format "{\"cpu\":\"{{.CPUPerc}}\",\"mem\":\"{{.MemUsage}}\"}" {{container}}'''
+  terminal = 'wt wsl -d {{distro}} -e docker exec -it {{container}} sh'
+  log = 'wsl -d {{distro}} -e docker logs --tail 200 {{container}}'

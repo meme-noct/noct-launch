@@ -68,7 +68,7 @@
   <label>種類</label>
   <div>
     <label class="inline"><input type="radio" name="kind" value="cli"> CLI(常駐プロセスを起動する)</label>
-    <label class="inline"><input type="radio" name="kind" value="custom"> カスタム型(仮想環境など)</label>
+    <label class="inline"><input type="radio" name="kind" value="custom"> カスタム(仮想環境など)</label>
   </div>
   <div id="cli-fields">
     <label>コマンド(そのまま実行されます。実行ファイルのパスに空白があれば "C:\Program Files\App\app.exe" --flag のように、パス部分を " で囲む)</label><input name="command">
@@ -76,20 +76,9 @@
   <div id="custom-fields">
     <fieldset>
       <legend>テンプレート</legend>
-      <select id="tpl">
-        <option value="">テンプレートを選ぶ…</option>
-        <option value="hyperv">Hyper-V(起動は ps1、停止は Stop-VM、どちらも UAC で昇格。状態などは ssh)</option>
-        <option value="docker">WSL 上の docker コンテナ</option>
-      </select>
-      <div id="tpl-hyperv" hidden>
-        <label>起動用 ps1 のフルパス(UAC で昇格して実行します。管理者だけが書き込める場所に置いてください)</label><input id="tpl-ps1" placeholder="C:\Program Files\vm-scripts\start-dev.ps1">
-        <label>VM 名(Hyper-V マネージャーでの名前。停止に使います。UAC で昇格して Stop-VM を実行します)</label><input id="tpl-vm" placeholder="dev-vm">
-        <label>ssh の接続先(鍵認証。ホスト鍵は known_hosts に登録しておく)</label><input id="tpl-host" placeholder="user@dev-vm.mshome.net">
-      </div>
-      <div id="tpl-docker" hidden>
-        <label>WSL のディストロ名</label><input id="tpl-distro" value="Ubuntu">
-        <label>コンテナ名</label><input id="tpl-container">
-      </div>
+      <select id="tpl"></select>
+      <div id="tpl-fields"></div>
+      <div id="tpl-warn" class="error" hidden style="white-space:pre-wrap;font-size:13px"></div>
       <div class="row" id="tpl-row" hidden><button type="button" id="tpl-apply">適用</button></div>
     </fieldset>
     <p style="color:var(--mu);font-size:14px;margin:8px 0 0">コマンドはどれも任意です(1つ以上は必要)。未入力の操作は利用できなくなります(ターミナルなどで手動で操作する運用向け)。</p>
@@ -229,7 +218,7 @@ function openEdit(p) {
   f.prog_id.value = p?.id ?? ''; $('#id-note').hidden = !p; $('#edit-err').textContent = '';
   f.kind.value = p?.kind ?? 'cli';
   for (const k of CMD_KEYS) f['c_' + k].value = p?.commands?.[k] ?? '';
-  $('#tpl').value = ''; showTemplate();
+  loadTemplates();
   showKind();
   $('#edit').showModal();
 }
@@ -243,56 +232,54 @@ function showKind() {
 $('#form').addEventListener('change', ev => { if (ev.target.name === 'kind') showKind(); });
 
 // ---- テンプレート(入力補助。どれを使ったかは保存しない) ----
-// 値はコマンド文字列に埋め込むので、引用符などで意図しないコマンドにならないよう文字を制限する
-const NAME_RE = /^[A-Za-z0-9_.-]+$/, HOST_RE = /^[A-Za-z0-9_.@-]+$/;
-const TEMPLATES = {
-  hyperv() {
-    const ps1 = $('#tpl-ps1').value.trim(), host = $('#tpl-host').value.trim(), vm = $('#tpl-vm').value.trim();
-    if (!/^[A-Za-z]:\\[^"'`$]+\.ps1$/i.test(ps1)) throw new Error('ps1 は C:\\...\\xxx.ps1 の形のフルパスで、引用符や $ を含まないものにしてください');
-    // VM 名は空白や日本語を含みうるので広く許すが、コマンドの引用符を壊す文字は禁止する
-    // (連続した空白は、起動したプロセスのコマンドラインの解釈で1つにまとまってしまうので不可)
-    if (!vm || /["'`$\\\x00-\x1f]|\s\s/.test(vm)) throw new Error('VM 名を入力してください(引用符・バッククォート・$・バックスラッシュ・連続した空白は使えません)');
-    if (!HOST_RE.test(host)) throw new Error('ssh の接続先は user@host の形で、英数字と _ . @ - だけにしてください');
-    const ssh = `ssh -o BatchMode=yes -o ConnectTimeout=3 ${host}`;
-    return {
-      // UAC で昇格して ps1 を実行し、その終了コードを返す(UAC をキャンセルすると失敗になる)
-      start: `powershell -NoProfile -Command "$p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \\"${ps1}\\"'; exit $p.ExitCode"`,
-      // 起動と同じく UAC で昇格して Stop-VM(ゲストへの穏やかなシャットダウン。統合サービスが必要)を
-      // 実行する。止まりきるまで戻らない。失敗(UAC のキャンセルを含む)は終了コードで分かる
-      stop: `powershell -NoProfile -Command "$p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -Command Stop-VM -Name ''${vm}'' -ErrorAction Stop'; exit $p.ExitCode"`,
-      restart: '',
-      status: `${ssh} true`,
-      // ゲスト(Linux)の中から見た CPU 使用率(1秒間)と、使用中のメモリ(MemTotal - MemAvailable)
-      stats: `${ssh} "{ head -1 /proc/stat; sleep 1; head -1 /proc/stat; cat /proc/meminfo; } | awk '/^cpu /{t=0;for(i=2;i<=NF;i++)t+=$i;if(n++){dt=t-pt;di=$5-pi}pt=t;pi=$5} /^MemTotal:/{mt=$2} /^MemAvailable:/{ma=$2} END{printf \\"{%ccpu%c:%.1f,%cmem%c:%d}\\n\\",34,34,(dt?100*(dt-di)/dt:0),34,34,(mt-ma)*1024}'"`,
-      terminal: `wt ssh ${host}`,
-      log: '',
-    };
-  },
-  docker() {
-    const d = $('#tpl-distro').value.trim(), c = $('#tpl-container').value.trim();
-    if (!NAME_RE.test(d) || !NAME_RE.test(c)) throw new Error('ディストロ名・コンテナ名は英数字と _ . - だけにしてください');
-    const wsl = `wsl -d ${d} -e`;
-    return {
-      start: `${wsl} docker start ${c}`,
-      stop: `${wsl} docker stop ${c}`,
-      restart: `${wsl} docker restart ${c}`,
-      // 状態名(running / exited など)を出し、running でなければ 1 で終わる
-      status: `${wsl} sh -c "s=$(docker inspect -f '{{.State.Status}}' ${c}) || exit 1; echo $s; [ $s = running ]"`,
-      stats: `${wsl} docker stats --no-stream --format "{\\"cpu\\":\\"{{.CPUPerc}}\\",\\"mem\\":\\"{{.MemUsage}}\\"}" ${c}`,
-      terminal: `wt wsl -d ${d} -e docker exec -it ${c} sh`,
-      log: `${wsl} docker logs --tail 200 ${c}`,
-    };
-  },
-};
+// 定義は既定と data/custom-templates.toml(docs/custom-templates.md)。編集ダイアログを開くたびに取得する。
+// コマンド中の {{名前}} を入力値で置き換える。置き換えるのは宣言した名前だけ({{.State.Status}} などはそのまま)
+let templates = [];
+async function loadTemplates() {
+  let warnings = [];
+  try { ({ templates, warnings } = await api('GET', '/api/templates')); }
+  catch (e) { templates = []; warnings = ['テンプレートを取得できません: ' + e.message]; }
+  $('#tpl').innerHTML = '<option value="">テンプレートを選ぶ…</option>'
+    + templates.map((t, i) => `<option value="${i}">${esc(t.label)}</option>`).join('');
+  $('#tpl-warn').textContent = warnings.join('\n'); $('#tpl-warn').hidden = !warnings.length;
+  showTemplate();
+}
 function showTemplate() {
-  const t = $('#tpl').value;
-  $('#tpl-hyperv').hidden = t !== 'hyperv'; $('#tpl-docker').hidden = t !== 'docker'; $('#tpl-row').hidden = !t;
+  const t = templates[$('#tpl').value];
+  const box = $('#tpl-fields'); box.replaceChildren();
+  for (const ph of t?.placeholders ?? []) {
+    const label = document.createElement('label'); label.textContent = ph.label;
+    const input = document.createElement('input');
+    input.dataset.name = ph.name; input.value = ph.default ?? ''; input.placeholder = ph.example ?? '';
+    box.append(label, input);
+  }
+  $('#tpl-row').hidden = !t;
+}
+// 入力値を検証して、各コマンドの {{名前}} を置き換えた結果を返す。不正なら Error
+// (値はコマンド文字列に埋め込むので、引用符などで意図しないコマンドにならないよう pattern で制限する)
+function expandTemplate(t) {
+  const vals = {};
+  for (const ph of t.placeholders) {
+    const v = [...$('#tpl-fields').querySelectorAll('input')].find(i => i.dataset.name === ph.name).value.trim();
+    if (!v) {
+      if (ph.required === false) { vals[ph.name] = ''; continue; }  // 任意の値。空なら pattern は見ない
+      throw new Error(`「${ph.name}」を入力してください`);
+    }
+    if (ph.pattern !== undefined) {
+      let re;
+      try { re = new RegExp(ph.pattern); } catch { throw new Error(`テンプレートの pattern が正規表現として不正です(${ph.name})`); }
+      if (!re.test(v)) throw new Error(ph.error ?? `「${ph.name}」の形式が正しくありません`);
+    }
+    vals[ph.name] = v;
+  }
+  return Object.fromEntries(CMD_KEYS.map(k => [k, (t.commands[k] ?? '')
+    .replace(/\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g, (m, n) => Object.hasOwn(vals, n) ? vals[n] : m)]));
 }
 $('#tpl').onchange = showTemplate;
 $('#tpl-apply').onclick = () => {
   const f = $('#form');
   try {
-    const cmds = TEMPLATES[$('#tpl').value]();
+    const cmds = expandTemplate(templates[$('#tpl').value]);
     if (CMD_KEYS.some(k => f['c_' + k].value.trim()) && !confirm('入力済みの各欄を、テンプレートの値で置き換えますか?')) return;
     for (const k of CMD_KEYS) f['c_' + k].value = cmds[k];
   } catch (e) { alert(e.message); }

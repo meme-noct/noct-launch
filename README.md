@@ -49,7 +49,7 @@ uv run noct-launch
 
 ## 設定
 
-カスタム型のタイムアウトや取得間隔を変えたいときは、`data/settings.toml` を作ります(任意。ランチャーの再起動で反映)。項目と既定値は [docs/settings.md](docs/settings.md) を参照してください。
+カスタム型のタイムアウトや取得間隔を変えたいときは、`data/settings.toml`を編集します(ランチャー再起動で反映)。項目と既定値は [docs/settings.md](docs/settings.md) を参照してください。
 
 ```toml
 [custom]

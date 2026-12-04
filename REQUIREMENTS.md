@@ -58,6 +58,7 @@ Windows 専用のランチャー。常駐 CLI プログラムに加えて、仮�
 
 #### D. テンプレート(入力補助)
 - [x] カスタム型を追加するとき、ユーザーがテンプレートを選択し必要な値を入力してから適用すると、各欄にテンプレートの値がコピーされる。テンプレート適用後は自由に書き換えられる
+- [x] テンプレートは設定ファイルで定義する(同梱の既定 `default_templates.toml` + 利用者の `data/custom-templates.toml`。同じ id は利用者のものが丸ごと優先)。項目は、利用者が入力する値(placeholder: name・label・default・example・検証用の pattern・error・required。既定は必須で、`required = false` なら空でもよい)と、各コマンドの既定値(コマンド中の `{{名前}}` を適用時に入力値へ置換)。編集画面を開くたびに読み直す。形式は `docs/custom-templates.md`
 - [x] Hyper-V: 入力する値は、起動用 ps1 のパス、VM 名、ssh の接続先(`user@host`)。起動と停止だけ UAC で昇格して実行し、状態・統計・ターミナルは ssh 経由で行う(`Get-VM` は使わない)
   - 起動: ps1 を UAC で昇格させて実行し、その終了コードを返す(`Start-Process -Verb RunAs -Wait -PassThru`)。昇格した ps1 のウィンドウは表示したままにし、出力はログに取り込まない
   - 状態: `ssh -o BatchMode=yes -o ConnectTimeout=<秒> <接続先> true` が成功すれば実行中とする
@@ -105,7 +106,8 @@ Windows 専用のランチャー。常駐 CLI プログラムに加えて、仮�
 - データの保存先: `data/`(`NOCT_LAUNCH_HOME` で変更できる)
   - `programs.json`: 項目の定義(種類とカスタム型の各コマンドを追加する。形式は `docs/custom-commands.md`)
   - `runs.json`: 実行中の CLI の記録(PID・作成時刻など)
-  - `settings.toml`: アプリ全体の設定(任意。手で編集する。形式は `docs/settings.md`)
+  - `settings.toml`: アプリ全体の設定(なければ、既定値をコメントアウトした雛形を起動時に自動で作る。手で編集する。形式は `docs/settings.md`)
+  - `custom-templates.toml`: カスタム型のテンプレート(なければ、既定をコメントアウトしたコピーを起動時に自動で作る。形式は `docs/custom-templates.md`)
   - `logs/`: CLI は起動ごと、カスタム型は操作の記録
 - サーバー: 公開範囲は `127.0.0.1` のみ。認証は起動ごとのトークン(既存のまま)
   - サーバーができること: 任意のコマンドの実行。今回から UAC 経由での昇格の要求も加わる(昇格はユーザーが UAC ダイアログで毎回承認する)。秘密情報は持たない

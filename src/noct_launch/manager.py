@@ -20,7 +20,7 @@ from typing import Literal
 import psutil
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import custom, foreground, winproc
+from . import custom, foreground, templates, winproc
 from .custom import CustomState
 from .winproc import AttachedProcess
 
@@ -267,7 +267,11 @@ class Manager:
         self._customs: dict[str, CustomState] = {}  # カスタム型の実行時の状態
         self._stop_evt = threading.Event()
         # アプリ全体の設定。起動時に1回だけ読む(変えたら再起動が必要)
+        # ファイルがなければ、既定値をコメントで書いた雛形を作る
+        custom.ensure_settings_file(self.home / "settings.toml")
         self.settings = custom.load_settings(self.home / "settings.toml")
+        # テンプレート定義も同様に、なければ既定のコピー(コメントアウト)を作る
+        templates.ensure_user_file(self.home / "custom-templates.toml")
         self._load()
         self._load_runs()
 

@@ -17,6 +17,7 @@ from fastapi.responses import (
 from pydantic import BaseModel
 
 from .manager import Manager, ProgramIn
+from .templates import load_templates
 
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
@@ -168,6 +169,13 @@ def _guard(fn, pid: str):
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/api/templates")
+def list_templates():
+    """カスタム型のテンプレート(編集画面用)。開くたびに読み直す。"""
+    templates, warnings = load_templates(manager.home / "custom-templates.toml")
+    return {"templates": templates, "warnings": warnings}
 
 
 @app.get("/api/programs")
