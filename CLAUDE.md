@@ -9,11 +9,12 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 - 起動: `uv run noct-launch`(http://127.0.0.1:29831/ が開く。`--port N` でポート変更、`--no-browser` でブラウザを開かない)
 - テスト: `uv run pytest -q`。実際にプロセスを起動するので Windows 上でしか動かない。
 - Lint / 整形: `uv run ruff check .` と `uv run ruff format .`(dev 依存。`--fix` で自動修正)
-- データ: `<repo>/data`(`programs.json`、再接続用の `runs.json`、`logs/<id>.YYYY-MM-DD_HHMMSS.log`。ログは起動ごとに分け、最終更新から14日で削除)。環境変数 `NOCT_LAUNCH_HOME` で変更できる。
+- データ: `<repo>/data`(`programs.json`、再接続用の `runs.json`、手で書く任意の設定 `settings.toml`(形式は公開仕様として `docs/settings.md`。変えるときは同じコミットで更新する)、`logs/<id>.YYYY-MM-DD_HHMMSS.log`。ログは起動ごとに分け、最終更新から14日で削除)。環境変数 `NOCT_LAUNCH_HOME` で変更できる。
 
 ## 構成
 
 - `src/noct_launch/manager.py`: 中核。プログラム定義の保存・読み込み、プロセスの起動・停止、CPU・メモリの計測、ログ末尾の読み出し。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中のプログラムを2秒ごとに計測する。
+- `src/noct_launch/custom.py`: カスタム型の項目の補助(コマンドの実行とタイムアウト、統計の解釈、実行時の状態、`settings.toml` の読み込み)。Manager 側の `custom_loop` が(既定で)5秒ごとに状態コマンドを実行する。コマンドの取り決めと `programs.json` の形式は公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
 - `src/noct_launch/winproc.py`: ctypes による Windows のプロセス操作。再接続したプロセスを Popen と同じ形で扱う `AttachedProcess` と、別コンソールの子に CTRL_BREAK を送る補助プロセス(このファイル自体をスクリプトとして実行する)。
 - `src/noct_launch/app.py`: FastAPI の薄い層と、Host / Origin をチェックするミドルウェア。
 - `src/noct_launch/tray.py`: タスクトレイ常駐版(`noct-launch-tray`、gui-scripts なのでコンソールなしで起動する。`--port N` のみ)。uvicorn をスレッドで動かし、メインスレッドは pystray。ミューテックスで二重起動を防ぐ。
@@ -27,7 +28,7 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 ## 決定事項(相談なしに覆さない)
 
 - スコープ:
-  - 範囲内: アプリの登録・編集・削除 / 起動・停止・再起動 / 状態表示 / ツリー単位の統計 / ログ
+  - 範囲内: アプリの登録・編集・削除 / 起動・停止・再起動 / 状態表示 / ツリー単位の統計 / ログ / カスタム型の項目(仮想環境など)
   - **意図的に範囲外**: 異常終了時の自動再起動 / Windows ログオン時の自動起動
 - ランチャーを終了しても(強制終了でも)、管理下のプログラムは止めない。子は専用コンソール(`CREATE_NO_WINDOW`)で起動し、Job Object にも入れない。実行中の子の PID とプロセス作成時刻を `runs.json` に保存し、次の起動時に作成時刻まで一致したものだけに再接続する(PID の使い回しで無関係なプロセスを操作しないため)。
 - 要件は `REQUIREMENTS.md` を正とする。方針を変えるときは先に更新する。

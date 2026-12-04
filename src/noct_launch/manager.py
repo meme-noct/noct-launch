@@ -16,11 +16,13 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 import psutil
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import foreground, winproc
+from . import custom, foreground, winproc
+from .custom import CustomState
 from .winproc import AttachedProcess
 
 # ログの保存日数(これより古い日付別ログは削除する)
@@ -46,6 +48,11 @@ STOP_TIMEOUT = 30.0  # 穏やかな停止(CTRL_BREAK)を待つ秒数。超えた
 # 同じ値を同じ API で読むので本来は完全一致する。PID の使い回しを見分けるためのもの
 CREATE_TIME_TOLERANCE = 0.01
 _ERROR_ACCESS_DENIED = 5
+# カスタム型の操作のコマンドを起動できなかったときの印(Windows の終了コードは
+# 符号なしなので、負の値と重ならない)
+_SPAWN_FAILED = -1
+# 再起動(停止 → 起動)の途中で、停止を確かめる間隔(秒)
+WAIT_POLL_INTERVAL = 2.0
 
 
 # ターミナル用のエスケープシーケンス(色指定などの CSI と、タイトル設定などの OSC)。
@@ -109,9 +116,30 @@ def clean_env() -> dict[str, str]:
     return env
 
 
+class Commands(BaseModel):
+    """カスタム型の各コマンド。取り決めは docs/custom-commands.md を参照。"""
+
+    start: str = ""
+    stop: str = ""
+    restart: str = ""  # 空なら停止 → 起動
+    status: str = ""
+    stats: str = ""
+    terminal: str = ""
+    log: str = ""
+
+    @field_validator("*")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return v.strip()
+
+
 class ProgramIn(BaseModel):
     name: str = Field(min_length=1)
-    command: str = Field(min_length=1)
+    # "cli": command を常駐プロセスとして起動する / "custom": commands の各コマンドで扱う
+    # programs.json に kind がない項目(旧形式)は cli
+    kind: Literal["cli", "custom"] = "cli"
+    command: str = ""  # cli のときのみ
+    commands: Commands | None = None  # custom のときのみ
     # UI から別タブで開くリンク先。空なら無し。javascript: 等を防ぐため http(s) のみ許可
     url: str = ""
 
@@ -122,6 +150,33 @@ class ProgramIn(BaseModel):
         if v and not re.match(r"https?://\S+$", v, re.IGNORECASE):
             raise ValueError("URL は http:// または https:// で始めてください")
         return v
+
+    @model_validator(mode="after")
+    def _check_kind(self) -> ProgramIn:
+        # 種類に関係しない側は捨てる(保存時に混ざらないように)
+        if self.kind == "cli":
+            self.command = self.command.strip()
+            self.commands = None
+            if not self.command:
+                raise ValueError("コマンドを入力してください")
+        else:
+            self.command = ""
+            c = self.commands
+            # 停止は任意(空なら停止ボタンが使えない。ユーザーが手動で止める運用)
+            missing = [
+                label
+                for key, label in (("start", "起動"), ("status", "状態"))
+                if not (c and getattr(c, key))
+            ]
+            if missing:
+                raise ValueError(f"{'・'.join(missing)}コマンドを入力してください")
+        return self
+
+    def dump(self) -> dict:
+        """programs.json に書く形。種類に関係しない項目は出さない。"""
+        d = self.model_dump()
+        d.pop("commands" if self.kind == "cli" else "command")
+        return d
 
 
 class Program(ProgramIn):
@@ -175,7 +230,10 @@ class Manager:
         self._lock = threading.RLock()
         self._programs: dict[str, Program] = {}
         self._runs: dict[str, Run] = {}
+        self._customs: dict[str, CustomState] = {}  # カスタム型の実行時の状態
         self._stop_evt = threading.Event()
+        # アプリ全体の設定。起動時に1回だけ読む(変えたら再起動が必要)
+        self.settings = custom.load_settings(self.home / "settings.toml")
         self._load()
         self._load_runs()
 
@@ -201,7 +259,7 @@ class Manager:
 
     def _save(self) -> None:
         self._renumber()
-        data = [p.model_dump() for p in self._programs.values()]
+        data = [p.dump() for p in self._programs.values()]
         _write_json(self.config_file, data)
 
     # ---- runs (再接続用の記録) ----------------------------------------
@@ -221,7 +279,7 @@ class Manager:
             data = {}
         with self._lock:
             for pid, rec in data.items():
-                if pid not in self._programs:
+                if pid not in self._programs or self._programs[pid].kind != "cli":
                     continue
                 try:
                     run = self._reattach(
@@ -288,6 +346,16 @@ class Manager:
     def update(self, pid: str, body: ProgramIn) -> Program:
         with self._lock:
             old = self.get(pid)
+            if old.kind != body.kind:
+                run = self._runs.get(pid)
+                if run and run.proc.poll() is None:
+                    raise RuntimeError(
+                        "実行中は種類を変更できません。先に停止してください"
+                    )
+                if self._customs.get(pid) and self._customs[pid].op:
+                    raise RuntimeError("操作の実行中は種類を変更できません")
+                self._runs.pop(pid, None)
+                self._customs.pop(pid, None)
             p = Program(id=pid, order=old.order, **body.model_dump())
             self._programs[pid] = p  # 既存キーへの代入なので辞書上の位置は変わらない
             self._save()
@@ -302,11 +370,14 @@ class Manager:
             self._save()
 
     def delete(self, pid: str) -> None:
-        self.get(pid)
-        self.stop(pid)
+        # CLI は止めてから消す(管理できないプロセスを残さない)。カスタム型は
+        # 登録を消すだけで、仮想環境には触れない(ランチャーの終了時と同じ)
+        if self.get(pid).kind == "cli":
+            self.stop(pid)
         with self._lock:
             self._programs.pop(pid, None)
             self._runs.pop(pid, None)
+            self._customs.pop(pid, None)
             self._save()
             self._save_runs()
 
@@ -345,6 +416,8 @@ class Manager:
                 pass
 
     def start(self, pid: str) -> None:
+        if self.get(pid).kind == "custom":
+            return self._custom_begin(pid, "start")
         with self._lock:
             prog = self.get(pid)
             run = self._runs.get(pid)
@@ -418,6 +491,8 @@ class Manager:
         return proc
 
     def stop(self, pid: str) -> None:
+        if self.get(pid).kind == "custom":
+            return self._custom_begin(pid, "stop")
         with self._lock:
             run = self._runs.get(pid)
         if not run:
@@ -447,17 +522,208 @@ class Manager:
         self._save_runs()
 
     def restart(self, pid: str) -> None:
+        if self.get(pid).kind == "custom":
+            return self._custom_begin(pid, "restart")
         self.stop(pid)
         self.start(pid)
 
     def stop_all(self) -> None:
-        """すべて停止する。ランチャーの終了時には呼ばない(管理対象は動かし続ける)。"""
+        """CLI をすべて停止する。ランチャーの終了時には呼ばない(管理対象は動かし続ける)。"""
         for pid in list(self._runs):
             self.stop(pid)
 
     def close(self) -> None:
         """ランチャーの終了処理。計測スレッドを止めるだけで、プログラムには触れない。"""
         self._stop_evt.set()
+
+    # ---- カスタム型 ----------------------------------------------------
+    def _custom(self, pid: str) -> tuple[Program, CustomState]:
+        with self._lock:
+            prog = self.get(pid)
+            return prog, self._customs.setdefault(pid, CustomState())
+
+    def _custom_begin(self, pid: str, op: str) -> None:
+        """起動・停止・再起動をバックグラウンドで始める(VM の起動などは時間がかかる)。"""
+        prog, st = self._custom(pid)
+        c = prog.commands
+        assert c is not None
+        # 停止コマンドは任意。未設定の操作は実行しない(再起動は、再起動コマンドか、
+        # その代わりになる停止コマンドのどちらかが要る)
+        if op == "stop" and not c.stop:
+            raise RuntimeError("停止コマンドが設定されていません")
+        if op == "restart" and not (c.restart or c.stop):
+            raise RuntimeError("再起動コマンドも停止コマンドも設定されていません")
+        with st.lock:
+            if st.op:
+                raise RuntimeError("操作の実行中です。終わるまでお待ちください")
+            st.op, st.error, st.waiting = op, "", None
+        threading.Thread(
+            target=self._custom_op, args=(pid, prog, st, op), daemon=True
+        ).start()
+
+    def _custom_op(self, pid: str, prog: Program, st: CustomState, op: str) -> None:
+        c = prog.commands
+        assert c is not None
+        if op == "restart" and not c.restart:
+            # 再起動コマンドが空なら、停止 → 停止の確認 → 起動。VM の停止は
+            # shutdown を送ってすぐ返るので、止まりきる前に起動しないよう確かめる
+            steps = [("stop", c.stop), ("wait-stopped", ""), ("start", c.start)]
+        else:
+            steps = [(op, getattr(c, op))]
+        error = ""
+        for name, command in steps:
+            if name == "wait-stopped":
+                if not self._wait_state(pid, st, "stopped"):
+                    error = "停止を確認できなかったため、起動しませんでした"
+                    break
+                continue
+            code = self._run_logged(pid, name, command)
+            if code != 0:
+                label = {"start": "起動", "stop": "停止", "restart": "再起動"}[name]
+                error = (
+                    f"{label}コマンドがタイムアウトしました"
+                    if code is None
+                    else f"{label}コマンドを実行できませんでした"
+                    if code == _SPAWN_FAILED
+                    else f"{label}コマンドが終了コード {code} で失敗しました"
+                )
+                break
+        with st.lock:
+            st.op, st.error = None, error
+            if not error:
+                target = "stopped" if op == "stop" else "running"
+                st.waiting = (
+                    target,
+                    time.monotonic() + self.settings.transition_timeout,
+                )
+        if not error:
+            self.check_status(pid)  # 待たずに一度確かめる(既に目的の状態かもしれない)
+
+    def _run_logged(self, pid: str, name: str, command: str) -> int | None:
+        """操作のコマンドを実行し、出力と終了コードをログに残す。"""
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(self.log_path(pid), "ab") as log:
+            log.write(f"\n===== {name} {stamp}: {command}\n".encode())
+            log.flush()
+            try:
+                proc = subprocess.Popen(
+                    command,  # 1つの文字列のまま渡す(シェルは使わない)
+                    cwd=default_cwd(command),
+                    env=clean_env(),
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            except OSError as e:
+                log.write(f"===== 起動できませんでした: {e}\n".encode())
+                return _SPAWN_FAILED
+            try:
+                code = proc.wait(timeout=self.settings.op_timeout)
+            except subprocess.TimeoutExpired:
+                custom.kill_tree(proc.pid)
+                log.write("===== タイムアウトしたため強制終了しました\n".encode())
+                return None
+            log.write(f"===== exit code {code}\n".encode())
+            return code
+
+    def _wait_state(self, pid: str, st: CustomState, target: str) -> bool:
+        """状態が target になるまで(上限 transition_timeout)状態コマンドで確かめる。"""
+        end = time.monotonic() + self.settings.transition_timeout
+        while True:
+            self.check_status(pid)
+            if st.state == target:
+                return True
+            if time.monotonic() > end or self._stop_evt.wait(WAIT_POLL_INTERVAL):
+                return False
+
+    def _capture(self, st: CustomState, kind: str, command: str) -> tuple | None:
+        """状態・統計・ログのコマンドを実行する。同じ種類が実行中なら None(重ねない)。"""
+        with st.lock:
+            if kind in st.busy:
+                return None
+            st.busy.add(kind)
+        try:
+            code, out = custom.run_capture(
+                command,
+                clean_env(),
+                default_cwd(command),
+                self.settings.check_timeout,
+                merge_stderr=kind == "log",
+            )
+        finally:
+            with st.lock:
+                st.busy.discard(kind)
+        text = "".join(_decode_line(ln) for ln in out.splitlines(keepends=True))
+        return code, _ANSI_RE.sub("", text)
+
+    def check_status(self, pid: str) -> None:
+        """状態コマンドを実行し、結果を記録する。実行中なら統計も取る。"""
+        try:
+            prog, st = self._custom(pid)
+        except KeyError:  # 削除された
+            return
+        assert prog.commands is not None
+        r = self._capture(st, "status", prog.commands.status)
+        if r is None:
+            return
+        code, text = r
+        # 終了コード 0 なら実行中、それ以外なら停止。タイムアウト・起動失敗は不明
+        state = "unknown" if code is None else ("running" if code == 0 else "stopped")
+        with st.lock:
+            st.state, st.detail = state, custom.first_line(text)
+            if st.waiting and st.waiting[0] == state:
+                st.waiting = None
+            if state != "running":
+                st.cpu.clear()
+                st.mem.clear()
+        if state == "running" and prog.commands.stats:
+            r = self._capture(st, "stats", prog.commands.stats)
+            if r is not None:
+                cpu, mem = custom.parse_stats(r[1] if r[0] == 0 else "")
+                with st.lock:
+                    st.cpu.append(cpu)
+                    st.mem.append(mem)
+
+    def custom_loop(self) -> None:
+        """カスタム型の状態を定期的に取得する。遅いコマンドが他を待たせないよう別スレッドで。"""
+        while True:
+            with self._lock:
+                ids = [p.id for p in self._programs.values() if p.kind == "custom"]
+            for pid in ids:
+                threading.Thread(
+                    target=self.check_status, args=(pid,), daemon=True
+                ).start()
+            if self._stop_evt.wait(self.settings.check_interval):
+                return
+
+    def _custom_status(self, pid: str) -> dict:
+        _, st = self._custom(pid)
+        with st.lock:
+            if st.waiting and time.monotonic() > st.waiting[1]:
+                st.waiting = None  # 上限を過ぎたら、取得した状態をそのまま出す
+            if st.op:
+                state = {"start": "starting", "stop": "stopping"}.get(
+                    st.op, "restarting"
+                )
+            elif st.waiting:
+                state = "starting" if st.waiting[0] == "running" else "stopping"
+            else:
+                state = st.state or "unknown"
+            d = {
+                "state": state,
+                "busy": st.op is not None,
+                "detail": st.detail,
+                "error": st.error,
+            }
+            cpu = [v for v in st.cpu if v is not None]
+            mem = [v for v in st.mem if v is not None]
+            if st.state == "running":
+                if st.cpu and st.cpu[-1] is not None:
+                    d |= {"cpu": st.cpu[-1], "cpu_hist": cpu}
+                if st.mem and st.mem[-1] is not None:
+                    d |= {"mem": st.mem[-1], "mem_hist": mem}
+            return d
 
     @staticmethod
     def _tree(root_pid: int) -> list[psutil.Process]:
@@ -469,6 +735,8 @@ class Manager:
 
     # ---- status & sampling --------------------------------------------
     def status(self, pid: str) -> dict:
+        if self.get(pid).kind == "custom":
+            return self._custom_status(pid)
         with self._lock:
             run = self._runs.get(pid)
         if not run:
@@ -539,6 +807,8 @@ class Manager:
         return d
 
     def open_explorer(self, pid: str) -> None:
+        if self.get(pid).kind == "custom":
+            raise RuntimeError("カスタム型の項目では、フォルダを開けません")
         d = self._workdir(pid)
         before = foreground.snapshot(_EXPLORER_CLASSES)
         # Job Object には入れない(ランチャー終了後もウィンドウを残す)
@@ -549,6 +819,9 @@ class Manager:
         )
 
     def open_terminal(self, pid: str) -> None:
+        prog = self.get(pid)
+        if prog.kind == "custom":
+            return self._open_custom_terminal(prog)
         d = self._workdir(pid)
         before = foreground.snapshot(_TERMINAL_CLASSES)
         if shutil.which("wt"):
@@ -563,8 +836,26 @@ class Manager:
             )
         foreground.front_new_window(_TERMINAL_CLASSES, before)
 
+    @staticmethod
+    def _open_custom_terminal(prog: Program) -> None:
+        command = prog.commands.terminal if prog.commands else ""
+        if not command:
+            raise RuntimeError("ターミナルのコマンドが設定されていません")
+        before = foreground.snapshot(_TERMINAL_CLASSES)
+        # ssh などのコンソールアプリを直接指定しても見えるよう、新しいコンソールで開く
+        # (wt のような GUI アプリなら、コンソールは作られない)
+        subprocess.Popen(
+            command,  # 1つの文字列のまま渡す(シェルは使わない)
+            cwd=default_cwd(command),
+            env=clean_env(),
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
+        foreground.front_new_window(_TERMINAL_CLASSES, before)
+
     def read_log(self, pid: str, max_bytes: int = 64 * 1024) -> str:
-        self.get(pid)
+        prog = self.get(pid)
+        if prog.kind == "custom" and prog.commands and prog.commands.log:
+            return self._custom_log(prog, max_bytes)
         # 新しい日のファイルから遡って、max_bytes に達するまで連結する
         data = b""
         cut = False
@@ -586,3 +877,17 @@ class Manager:
             data = data.partition(b"\n")[2]
         text = "".join(_decode_line(ln) for ln in data.splitlines(keepends=True))
         return _ANSI_RE.sub("", text)
+
+    def _custom_log(self, prog: Program, max_bytes: int) -> str:
+        """ログコマンドの出力を返す。前回の実行が終わっていなければ、前回の出力を返す。"""
+        assert prog.commands is not None
+        _, st = self._custom(prog.id)
+        r = self._capture(st, "log", prog.commands.log)
+        if r is None:
+            return st.last_log
+        code, text = r
+        if code is None:
+            text += "\n===== ログコマンドがタイムアウトしたか、実行できませんでした\n"
+        text = text[-max_bytes:]
+        st.last_log = text
+        return text

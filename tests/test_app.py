@@ -187,3 +187,28 @@ def test_shutdown_leaves_programs_running(tmp_path, monkeypatch):
             psutil.Process(child).kill()
         except psutil.Error:
             pass
+
+
+def test_custom_program_via_api(client):
+    """UI がカスタム型を登録・取得でき、必須のコマンドが欠けた定義は 422 で弾くこと。"""
+    cmds = {"start": "a", "stop": "b", "status": "c"}
+    p = client.post(
+        "/api/programs", json={"name": "vm", "kind": "custom", "commands": cmds}
+    ).json()
+    assert p["kind"] == "custom" and p["commands"]["status"] == "c"
+    assert p["state"] == "unknown" and p["busy"] is False
+    r = client.post(
+        "/api/programs",
+        json={"name": "vm", "kind": "custom", "commands": {"start": "a"}},
+    )
+    assert r.status_code == 422
+    # 停止コマンドは任意。未設定なら停止は 409(再起動も、停止・再起動のどちらもないと 409)
+    q = client.post(
+        "/api/programs",
+        json={"name": "m", "kind": "custom", "commands": {"start": "a", "status": "c"}},
+    )
+    assert q.status_code == 201
+    assert client.post(f"/api/programs/{q.json()['id']}/stop").status_code == 409
+    assert client.post(f"/api/programs/{q.json()['id']}/restart").status_code == 409
+    # カスタム型にフォルダを開く操作はない
+    assert client.post(f"/api/programs/{p['id']}/open-explorer").status_code == 409

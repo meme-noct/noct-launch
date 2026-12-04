@@ -9,13 +9,14 @@ Windows 専用の、常駐 CLI プログラム用ランチャー
   - ランチャーを終了しても、起動中のプログラムは止まりません。次にランチャーを起動すると、動き続けているプログラムを引き継ぎます。
 - コンソールログの表示
 - プロセスツリー単位の CPU使用率・メモリ消費量の表示
+- カスタム型の項目: 仮想環境やリモート環境の管理向け。起動・停止・状態表示をカスタムコマンドで管理できる。Hyper-V・WSL docker 用のテンプレートつき。詳細は [docs/custom-commands.md](docs/custom-commands.md)
 
 ## セットアップ
 
 必要なもの: Windows、[uv](https://docs.astral.sh/uv/)(Python 本体は uv で入ります)
 
 ```powershell
-git clone <このリポジトリの URL>
+git clone git@github.com:meme-noct/noct-launch.git
 cd noct-launch
 uv sync
 ```
@@ -45,6 +46,15 @@ uv run noct-launch
 ## データの保存先
 
 リポジトリ直下の `data/` に、プログラム定義(`programs.json`)、実行中のプログラムの記録(`runs.json`)、ログ(`logs/<id>.YYYY-MM-DD_HHMMSS.log`。起動ごとに分け、最終更新から14日を過ぎたものは削除)を保存します。環境変数 `NOCT_LAUNCH_HOME` で変更できます。
+
+## 設定
+
+カスタム型のタイムアウトや取得間隔を変えたいときは、`data/settings.toml` を作ります(任意。ランチャーの再起動で反映)。項目と既定値は [docs/settings.md](docs/settings.md) を参照してください。
+
+```toml
+[custom]
+op_timeout = 300   # 起動・停止・再起動コマンドのタイムアウト(秒。既定 180)
+```
 
 ## 開発
 

@@ -70,8 +70,8 @@ manager: Manager | None = None
 async def lifespan(app: FastAPI):
     global manager
     manager = Manager()
-    t = threading.Thread(target=manager.sampler_loop, daemon=True)
-    t.start()
+    for loop in (manager.sampler_loop, manager.custom_loop):
+        threading.Thread(target=loop, daemon=True).start()
     yield
     # 管理下のプログラムは止めない(次の起動で runs.json から再接続する)
     manager.close()
@@ -197,6 +197,8 @@ def update_program(pid: str, body: ProgramIn):
         manager.update(pid, body)
     except KeyError:
         raise HTTPException(404, "unknown program")
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
     return _view(pid)
 
 

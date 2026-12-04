@@ -23,6 +23,14 @@
   .cmd { color:var(--mu); font-family:ui-monospace,Consolas,monospace; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .badge { display:inline-block; padding:0 8px; border-radius:10px; font-size:14px; margin-left:8px; color:#fff; background:var(--mu); }
   .badge.running { background:var(--ok); } .badge.crashed { background:var(--ng); }
+  .badge.starting, .badge.stopping, .badge.restarting { background:#c08a00; }
+  .detail { color:var(--mu); font-size:14px; } .detail .error { color:var(--ng); }
+  .kind { font-size:12px; color:var(--mu); border:1px solid var(--bd); border-radius:4px; padding:0 4px; margin-left:6px; }
+  label.inline { display:inline; margin-right:16px; color:inherit; font-size:inherit; }
+  label.inline input { width:auto; }
+  fieldset { border:1px solid var(--bd); border-radius:8px; margin:10px 0; }
+  select { font:inherit; padding:3px 6px; border:1px solid var(--bd); border-radius:6px; background:transparent; color:inherit; }
+  select option { color:initial; }
   .stats { display:flex; gap:18px; align-items:center; color:var(--mu); font-size:14px; grid-column:1 / -1; flex-wrap:wrap; }
   .stats b { color:inherit; font-weight:600; font-variant-numeric: tabular-nums; }
   svg.spark { width:90px; height:22px; vertical-align:middle; }
@@ -51,7 +59,41 @@
 <dialog id="edit"><form method="dialog" id="form">
   <h3 id="edit-title" style="margin-top:0"></h3>
   <label>名前</label><input name="name" required>
-  <label>コマンド(そのまま実行されます。実行ファイルのパスに空白があれば "C:\Program Files\App\app.exe" --flag のように、パス部分を " で囲む)</label><input name="command" required>
+  <label>種類</label>
+  <div>
+    <label class="inline"><input type="radio" name="kind" value="cli"> CLI(常駐プロセスを起動する)</label>
+    <label class="inline"><input type="radio" name="kind" value="custom"> カスタム型(仮想環境など)</label>
+  </div>
+  <div id="cli-fields">
+    <label>コマンド(そのまま実行されます。実行ファイルのパスに空白があれば "C:\Program Files\App\app.exe" --flag のように、パス部分を " で囲む)</label><input name="command">
+  </div>
+  <div id="custom-fields">
+    <fieldset>
+      <legend>テンプレート</legend>
+      <select id="tpl">
+        <option value="">テンプレートを選ぶ…</option>
+        <option value="hyperv">Hyper-V(起動は ps1、停止は Stop-VM、どちらも UAC で昇格。状態などは ssh)</option>
+        <option value="docker">WSL 上の docker コンテナ</option>
+      </select>
+      <div id="tpl-hyperv" hidden>
+        <label>起動用 ps1 のフルパス(UAC で昇格して実行します。管理者だけが書き込める場所に置いてください)</label><input id="tpl-ps1" placeholder="C:\Program Files\vm-scripts\start-dev.ps1">
+        <label>VM 名(Hyper-V マネージャーでの名前。停止に使います。UAC で昇格して Stop-VM を実行します)</label><input id="tpl-vm" placeholder="dev-vm">
+        <label>ssh の接続先(鍵認証。ホスト鍵は known_hosts に登録しておく)</label><input id="tpl-host" placeholder="user@dev-vm.mshome.net">
+      </div>
+      <div id="tpl-docker" hidden>
+        <label>WSL のディストロ名</label><input id="tpl-distro" value="Ubuntu">
+        <label>コンテナ名</label><input id="tpl-container">
+      </div>
+      <div class="row" id="tpl-row" hidden><button type="button" id="tpl-apply">適用</button></div>
+    </fieldset>
+    <label>起動コマンド(必須)</label><textarea name="c_start" rows="2"></textarea>
+    <label>停止コマンド(任意。空なら停止ボタンは使えません。ターミナルなどで手動で止める運用向け)</label><textarea name="c_stop" rows="2"></textarea>
+    <label>再起動コマンド(空なら 停止 → 起動。停止コマンドも空なら再起動できません)</label><textarea name="c_restart" rows="2"></textarea>
+    <label>状態コマンド(必須。終了コード 0 なら実行中。出力の1行目を表示)</label><textarea name="c_status" rows="2"></textarea>
+    <label>統計コマンド(任意。{"cpu": %, "mem": バイト} の JSON を1行出す)</label><textarea name="c_stats" rows="2"></textarea>
+    <label>ターミナルコマンド(任意。新しいウィンドウで開く)</label><textarea name="c_terminal" rows="2"></textarea>
+    <label>ログコマンド(任意。空なら操作の記録を表示)</label><textarea name="c_log" rows="2"></textarea>
+  </div>
   <label>URL(任意。入力すると一覧に新しいタブで開くボタンが出ます)</label><input name="url" type="url" placeholder="http://127.0.0.1:8000/">
   <div class="row"><button type="button" id="edit-cancel">キャンセル</button><button value="ok">保存</button></div>
 </form></dialog>
@@ -77,7 +119,9 @@ async function api(method, url, body) {
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtMem = b => b >= 2**30 ? (b/2**30).toFixed(2)+' GB' : (b/2**20).toFixed(1)+' MB';
 const fmtUp = s => { s = Math.floor(s); const h = Math.floor(s/3600), m = Math.floor(s%3600/60); return h ? `${h}h${m}m` : m ? `${m}m${s%60}s` : `${s}s`; };
-const LABEL = { running:'実行中', stopped:'停止', exited:'終了', crashed:'異常終了' };
+const LABEL = { running:'実行中', stopped:'停止', exited:'終了', crashed:'異常終了',
+  starting:'起動中', stopping:'停止中', restarting:'再起動中', unknown:'不明' };
+const CMD_KEYS = ['start', 'stop', 'restart', 'status', 'stats', 'terminal', 'log'];
 
 function spark(vals, max) {
   if (vals.length < 2) return '<svg class="spark"></svg>';
@@ -88,23 +132,36 @@ function spark(vals, max) {
 
 function render() {
   $('#list').innerHTML = programs.map(p => {
-    const run = p.state === 'running';
-    const stats = run
-      ? `<span>CPU <b>${p.cpu.toFixed(1)}%</b> ${spark(p.cpu_hist, 5)}</span>
-         <span>MEM <b>${fmtMem(p.mem)}</b> ${spark(p.mem_hist)}</span>
-         <span>プロセス数 <b>${p.nproc}</b></span><span>PID <b>${p.pid}</b></span><span>稼働 <b>${fmtUp(p.uptime)}</b></span>`
+    const custom = p.kind === 'custom', run = p.state === 'running';
+    // CLI: 実行中かどうかだけで決まる。カスタム型: 操作の実行中(busy)は何も受け付けない。
+    // 「起動中」の待ち(busy でない)の間は停止できる
+    const canStart = custom ? !p.busy && !['running', 'starting'].includes(p.state) : !run;
+    // 停止コマンドが未設定なら停止できない(手動で止める運用)。再起動は、再起動コマンドか
+    // 停止コマンド(→ 起動)のどちらかが要る
+    const noStop = custom && !p.commands.stop, noRestart = custom && !p.commands.restart && !p.commands.stop;
+    const canStop = custom ? !p.busy && p.state !== 'stopped' && !noStop : run;
+    const canRestart = custom ? !p.busy && !noRestart : run;
+    const cpuMem = (p.cpu !== undefined ? `<span>CPU <b>${p.cpu.toFixed(1)}%</b> ${spark(p.cpu_hist, 5)}</span>` : '')
+      + (p.mem !== undefined ? `<span>MEM <b>${fmtMem(p.mem)}</b> ${spark(p.mem_hist)}</span>` : '');
+    const stats = custom ? cpuMem
+      : run ? `${cpuMem}<span>プロセス数 <b>${p.nproc}</b></span><span>PID <b>${p.pid}</b></span><span>稼働 <b>${fmtUp(p.uptime)}</b></span>`
       : (p.exit_code !== undefined ? `<span>exit code <b>${p.exit_code}</b></span>` : '');
+    // 状態コマンドの出力やエラーは外部由来のテキストなので、必ずエスケープする
+    const sub = custom
+      ? `<div class="detail">${esc(p.detail || '')}${p.error ? ` <span class="error">${esc(p.error)}</span>` : ''}</div>`
+      : `<div class="cmd" title="${esc(p.command)}">${esc(p.command)}</div>`;
     return `<div class="card" data-id="${p.id}">
-      <div><span class="handle" draggable="true" title="ドラッグで並べ替え">⠿</span><span class="name">${esc(p.name)}</span><span class="badge ${p.state}">${LABEL[p.state]}</span>
-        <div class="cmd" title="${esc(p.command)}">${esc(p.command)}</div></div>
+      <div><span class="handle" draggable="true" title="ドラッグで並べ替え">⠿</span><span class="name">${esc(p.name)}</span>${custom ? '<span class="kind">カスタム型</span>' : ''}<span class="badge ${p.state}">${LABEL[p.state] ?? esc(p.state)}</span>
+        ${sub}</div>
       <div class="actions">
-        <button data-a="start" ${run?'disabled':''}>起動</button>
-        <button data-a="stop" ${run?'':'disabled'}>停止</button>
-        <button data-a="restart" ${run?'':'disabled'}>再起動</button>
+        <button data-a="start" ${canStart?'':'disabled'}>起動</button>
+        <button data-a="stop" ${canStop?'':'disabled'} ${noStop?'title="停止コマンドが未設定です"':''}>停止</button>
+        <button data-a="restart" ${canRestart?'':'disabled'} ${noRestart?'title="再起動コマンドも停止コマンドも未設定です"':''}>再起動</button>
         <button data-a="log">ログ</button>
         ${p.url ? `<a class="btn" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="${esc(p.url)}">🌐</a>` : ''}
-        <button data-a="open-explorer" title="作業フォルダをエクスプローラで開く">📁</button>
-        <button data-a="open-terminal" title="作業フォルダでターミナルを開く">&gt;_</button>
+        ${custom ? '' : '<button data-a="open-explorer" title="作業フォルダをエクスプローラで開く">📁</button>'}
+        ${!custom ? '<button data-a="open-terminal" title="作業フォルダでターミナルを開く">&gt;_</button>'
+          : p.commands.terminal ? '<button data-a="open-terminal" title="ターミナルコマンドを実行する">&gt;_</button>' : ''}
         <button data-a="edit">編集</button>
         <button data-a="del">削除</button>
       </div>
@@ -150,8 +207,77 @@ function openEdit(p) {
   $('#edit-title').textContent = p ? '編集' : '追加';
   const f = $('#form');
   f.name.value = p?.name ?? ''; f.command.value = p?.command ?? ''; f.url.value = p?.url ?? '';
+  f.kind.value = p?.kind ?? 'cli';
+  for (const k of CMD_KEYS) f['c_' + k].value = p?.commands?.[k] ?? '';
+  $('#tpl').value = ''; showTemplate();
+  showKind();
   $('#edit').showModal();
 }
+
+// 種類に応じて入力欄を切り替える。隠れた欄の required が送信を妨げないよう付け外しする
+function showKind() {
+  const f = $('#form'), custom = f.kind.value === 'custom';
+  $('#cli-fields').hidden = custom; $('#custom-fields').hidden = !custom;
+  f.command.required = !custom;
+  for (const k of ['start', 'status']) f['c_' + k].required = custom;
+}
+$('#form').addEventListener('change', ev => { if (ev.target.name === 'kind') showKind(); });
+
+// ---- テンプレート(入力補助。どれを使ったかは保存しない) ----
+// 値はコマンド文字列に埋め込むので、引用符などで意図しないコマンドにならないよう文字を制限する
+const NAME_RE = /^[A-Za-z0-9_.-]+$/, HOST_RE = /^[A-Za-z0-9_.@-]+$/;
+const TEMPLATES = {
+  hyperv() {
+    const ps1 = $('#tpl-ps1').value.trim(), host = $('#tpl-host').value.trim(), vm = $('#tpl-vm').value.trim();
+    if (!/^[A-Za-z]:\\[^"'`$]+\.ps1$/i.test(ps1)) throw new Error('ps1 は C:\\...\\xxx.ps1 の形のフルパスで、引用符や $ を含まないものにしてください');
+    // VM 名は空白や日本語を含みうるので広く許すが、コマンドの引用符を壊す文字は禁止する
+    // (連続した空白は、起動したプロセスのコマンドラインの解釈で1つにまとまってしまうので不可)
+    if (!vm || /["'`$\\\x00-\x1f]|\s\s/.test(vm)) throw new Error('VM 名を入力してください(引用符・バッククォート・$・バックスラッシュ・連続した空白は使えません)');
+    if (!HOST_RE.test(host)) throw new Error('ssh の接続先は user@host の形で、英数字と _ . @ - だけにしてください');
+    const ssh = `ssh -o BatchMode=yes -o ConnectTimeout=3 ${host}`;
+    return {
+      // UAC で昇格して ps1 を実行し、その終了コードを返す(UAC をキャンセルすると失敗になる)
+      start: `powershell -NoProfile -Command "$p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \\"${ps1}\\"'; exit $p.ExitCode"`,
+      // 起動と同じく UAC で昇格して Stop-VM(ゲストへの穏やかなシャットダウン。統合サービスが必要)を
+      // 実行する。止まりきるまで戻らない。失敗(UAC のキャンセルを含む)は終了コードで分かる
+      stop: `powershell -NoProfile -Command "$p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -Command Stop-VM -Name ''${vm}'' -ErrorAction Stop'; exit $p.ExitCode"`,
+      restart: '',
+      status: `${ssh} true`,
+      // ゲスト(Linux)の中から見た CPU 使用率(1秒間)と、使用中のメモリ(MemTotal - MemAvailable)
+      stats: `${ssh} "{ head -1 /proc/stat; sleep 1; head -1 /proc/stat; cat /proc/meminfo; } | awk '/^cpu /{t=0;for(i=2;i<=NF;i++)t+=$i;if(n++){dt=t-pt;di=$5-pi}pt=t;pi=$5} /^MemTotal:/{mt=$2} /^MemAvailable:/{ma=$2} END{printf \\"{%ccpu%c:%.1f,%cmem%c:%d}\\n\\",34,34,(dt?100*(dt-di)/dt:0),34,34,(mt-ma)*1024}'"`,
+      terminal: `wt ssh ${host}`,
+      log: '',
+    };
+  },
+  docker() {
+    const d = $('#tpl-distro').value.trim(), c = $('#tpl-container').value.trim();
+    if (!NAME_RE.test(d) || !NAME_RE.test(c)) throw new Error('ディストロ名・コンテナ名は英数字と _ . - だけにしてください');
+    const wsl = `wsl -d ${d} -e`;
+    return {
+      start: `${wsl} docker start ${c}`,
+      stop: `${wsl} docker stop ${c}`,
+      restart: `${wsl} docker restart ${c}`,
+      // 状態名(running / exited など)を出し、running でなければ 1 で終わる
+      status: `${wsl} sh -c "s=$(docker inspect -f '{{.State.Status}}' ${c}) || exit 1; echo $s; [ $s = running ]"`,
+      stats: `${wsl} docker stats --no-stream --format "{\\"cpu\\":\\"{{.CPUPerc}}\\",\\"mem\\":\\"{{.MemUsage}}\\"}" ${c}`,
+      terminal: `wt wsl -d ${d} -e docker exec -it ${c} sh`,
+      log: `${wsl} docker logs --tail 200 ${c}`,
+    };
+  },
+};
+function showTemplate() {
+  const t = $('#tpl').value;
+  $('#tpl-hyperv').hidden = t !== 'hyperv'; $('#tpl-docker').hidden = t !== 'docker'; $('#tpl-row').hidden = !t;
+}
+$('#tpl').onchange = showTemplate;
+$('#tpl-apply').onclick = () => {
+  const f = $('#form');
+  try {
+    const cmds = TEMPLATES[$('#tpl').value]();
+    if (CMD_KEYS.some(k => f['c_' + k].value.trim()) && !confirm('入力済みの各欄を、テンプレートの値で置き換えますか?')) return;
+    for (const k of CMD_KEYS) f['c_' + k].value = cmds[k];
+  } catch (e) { alert(e.message); }
+};
 
 $('#add').onclick = () => openEdit(null);
 $('#edit-cancel').onclick = () => $('#edit').close('cancel');
@@ -159,7 +285,10 @@ $('#log-close').onclick = () => { logId = null; $('#log').close(); };
 $('#form').addEventListener('submit', async ev => {
   if (ev.submitter?.value !== 'ok') return;
   const f = ev.target;
-  const body = { name: f.name.value, command: f.command.value, url: f.url.value };
+  const kind = f.kind.value;
+  const body = { name: f.name.value, kind, url: f.url.value };
+  if (kind === 'custom') body.commands = Object.fromEntries(CMD_KEYS.map(k => [k, f['c_' + k].value]));
+  else body.command = f.command.value;
   try { await (editingId ? api('PUT', `/api/programs/${editingId}`, body) : api('POST', '/api/programs', body)); }
   catch (e) { $('#err').textContent = e.message; }
   refresh();
@@ -171,7 +300,11 @@ $('#list').addEventListener('click', async ev => {
   try {
     if (a === 'edit') return openEdit(p);
     if (a === 'log') { logId = id; logText = null; $('#log-title').textContent = p.name; $('#log').showModal(); return loadLog(); }
-    if (a === 'del') { if (!confirm(`「${p.name}」を削除しますか?(実行中なら停止します)`)) return; await api('DELETE', `/api/programs/${id}`); }
+    if (a === 'del') {
+      const note = p.kind === 'custom' ? '登録だけを消し、仮想環境は停止しません' : '実行中なら停止します';
+      if (!confirm(`「${p.name}」を削除しますか?(${note})`)) return;
+      await api('DELETE', `/api/programs/${id}`);
+    }
     else if (a.startsWith('open-')) await api('POST', `/api/programs/${id}/${a}`);
     else { b.disabled = true; await api('POST', `/api/programs/${id}/${a}`); }
     $('#err').textContent = '';
