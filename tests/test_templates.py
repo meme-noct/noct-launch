@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from noct_launch.app import TOKEN, app
-from noct_launch.custom import Settings, ensure_settings_file, load_settings
+from noct_launch.settings import Settings, ensure_settings_file, load_settings
 from noct_launch.templates import USE_RE, ensure_user_file, load_templates
 
 MINIMAL = """
@@ -266,7 +266,7 @@ def test_manager_creates_templates_file(tmp_path):
 
 def test_settings_template_documents_defaults():
     """雛形に書いた既定値が、Settings の既定値と一致していること(食い違い防止)。"""
-    from noct_launch.custom import settings_template
+    from noct_launch.settings import settings_template
 
     text = settings_template()
     for key, v in Settings().__dict__.items():

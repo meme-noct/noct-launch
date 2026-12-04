@@ -245,8 +245,6 @@ class MonitorIn(BaseModel):
 def set_monitor(pid: str, body: MonitorIn):
     """統計のモニタ(カスタム型)の有効・無効を切り替える。"""
     try:
-        if manager.get(pid).kind != "custom":
-            raise RuntimeError("カスタム型の項目だけに使えます")
         manager.set_monitor(pid, body.enabled)
     except KeyError:
         raise HTTPException(404, "unknown program")

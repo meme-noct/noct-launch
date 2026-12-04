@@ -5,9 +5,9 @@ import logging
 import pytest
 from conftest import PY, wait_until
 
-from noct_launch.custom import Settings, load_settings
 from noct_launch.manager import Manager
 from noct_launch.models import Commands, ProgramIn
+from noct_launch.settings import Settings, load_settings
 
 
 def test_defaults_without_file(tmp_path):

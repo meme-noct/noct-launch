@@ -11,6 +11,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+# 一覧のグラフに出す CPU・メモリの点数(CLI・カスタム型で共通)
+HISTORY_LEN = 60
+
 
 class Commands(BaseModel):
     """カスタム型の各コマンド。取り決めは docs/custom-commands.md を参照。"""

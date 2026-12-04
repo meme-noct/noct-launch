@@ -16,8 +16,9 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 - `src/noct_launch/models.py`: 項目の定義(`Program` / `ProgramIn` / `Commands`)と ID の検証。
 - `src/noct_launch/logs.py`: ログファイル(`logs/`)の置き場所・一覧・掃除・改名・末尾の読み出しと、表示用のデコード(UTF-8 / OEM コードページの混在、ANSI の除去)。
 - `src/noct_launch/custom_controller.py`: カスタム型の操作(起動・停止・再起動をスレッドで実行)、状態の取得、統計のモニタ。`Manager.custom` から使う。`loop` が(既定で)5秒ごとに状態コマンドを実行する。
-- `src/noct_launch/custom.py`: カスタム型の補助(コマンドの実行とタイムアウト、統計の解釈、実行時の状態 `CustomState`、`settings.toml` の読み込み)。コマンドの取り決めと `programs.json` の形式は公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
-- `src/noct_launch/procutil.py`: 子プロセスを起動するときの補助(作業フォルダの既定値、ランチャーの venv を除いた環境変数)。
+- `src/noct_launch/custom.py`: カスタム型の補助(コマンドの実行とタイムアウト、統計の解釈、実行時の状態 `CustomState`)。コマンドの取り決めと `programs.json` の形式は公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
+- `src/noct_launch/settings.py`: `settings.toml` の読み込みと雛形の生成(形式は公開仕様として `docs/settings.md`)。
+- `src/noct_launch/procutil.py`: 子プロセスの補助(作業フォルダの既定値、ランチャーの venv を除いた環境変数、プロセスツリーの取得と強制終了)。
 - `src/noct_launch/templates.py`: カスタム型のテンプレートの読み込み(既定 + 利用者のファイルを id 単位で合わせる)。`/api/templates` が編集画面を開くたびに呼ぶ。placeholder の置換と pattern の検証はブラウザ側(`index.html`)。
 - `src/noct_launch/winproc.py`: ctypes による Windows のプロセス操作。再接続したプロセスを Popen と同じ形で扱う `AttachedProcess` と、別コンソールの子に CTRL_BREAK を送る補助プロセス(このファイル自体をスクリプトとして実行する)。
 - `src/noct_launch/app.py`: FastAPI の薄い層と、Host / Origin をチェックするミドルウェア。

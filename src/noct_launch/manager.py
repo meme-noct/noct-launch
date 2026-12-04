@@ -20,11 +20,11 @@ from pathlib import Path
 import psutil
 
 from . import foreground, templates, winproc
-from .custom import ensure_settings_file, load_settings
 from .custom_controller import CustomController
 from .logs import LogStore
-from .models import Program, ProgramIn
-from .procutil import clean_env, default_cwd
+from .models import HISTORY_LEN, Program, ProgramIn
+from .procutil import clean_env, default_cwd, kill_all, tree
+from .settings import ensure_settings_file, load_settings
 from .winproc import AttachedProcess
 
 
@@ -39,7 +39,6 @@ def default_home() -> Path:
 _EXPLORER_CLASSES = {"CabinetWClass"}
 _TERMINAL_CLASSES = {"CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass"}
 
-HISTORY_LEN = 60  # samples kept per program
 SAMPLE_INTERVAL = 2.0  # seconds
 NCPU = psutil.cpu_count() or 1
 STOP_TIMEOUT = 30.0  # 穏やかな停止(CTRL_BREAK)を待つ秒数。超えたら強制終了
@@ -389,7 +388,7 @@ class Manager:
         run.stopping = True
         # シグナルを送る「前」にツリー全体を記録しておく。送った後だと親が先に終了し、
         # 孤児になった孫プロセスを children() で辿れず取りこぼす。
-        victims = self._tree(run.proc.pid)
+        victims = tree(run.proc.pid)
         if run.proc.poll() is None:
             # 子は専用コンソールにいるので、補助プロセス経由で送る。
             # 送れなくても後段の wait / kill で止まる
@@ -399,11 +398,7 @@ class Manager:
             except subprocess.TimeoutExpired:
                 pass
         # 残っているもの(孤児になった孫を含む)は強制終了する
-        for p in victims:
-            try:
-                p.kill()
-            except psutil.Error:
-                pass
+        kill_all(victims)
         try:
             run.proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
@@ -427,19 +422,13 @@ class Manager:
 
     def set_monitor(self, pid: str, enabled: bool) -> None:
         """統計のモニタ(カスタム型)を手動で切り替える(画面のチェックボックス)。"""
+        if self.get(pid).kind != "custom":
+            raise RuntimeError("カスタム型の項目だけに使えます")
         self.custom.set_monitor(pid, enabled)
 
     def custom_loop(self) -> None:
         """カスタム型の状態を定期的に取得する(スレッドで動かす)。"""
         self.custom.loop()
-
-    @staticmethod
-    def _tree(root_pid: int) -> list[psutil.Process]:
-        try:
-            root = psutil.Process(root_pid)
-            return [root, *root.children(recursive=True)]
-        except psutil.Error:
-            return []
 
     # ---- status & sampling --------------------------------------------
     def status(self, pid: str) -> dict:
@@ -468,7 +457,7 @@ class Manager:
         return {"state": state, "exit_code": code}
 
     def _sample_one(self, run: Run) -> None:
-        procs = self._tree(run.proc.pid)
+        procs = tree(run.proc.pid)
         cpu = 0.0
         mem = 0
         alive = set()

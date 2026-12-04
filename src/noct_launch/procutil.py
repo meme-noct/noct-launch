@@ -1,4 +1,4 @@
-"""子プロセスを起動するときの補助(作業フォルダと環境変数)。"""
+"""子プロセスの補助(起動時の作業フォルダと環境変数、プロセスツリーの取得と強制終了)。"""
 
 from __future__ import annotations
 
@@ -6,6 +6,30 @@ import ctypes
 import os
 import sys
 from pathlib import Path
+
+import psutil
+
+
+def tree(root_pid: int) -> list[psutil.Process]:
+    """root_pid とその子孫のプロセス。root がもう無ければ空。"""
+    try:
+        root = psutil.Process(root_pid)
+        return [root, *root.children(recursive=True)]
+    except psutil.Error:
+        return []
+
+
+def kill_all(procs: list[psutil.Process]) -> None:
+    """procs を強制終了する。既に終了したものは無視する。"""
+    for p in procs:
+        try:
+            p.kill()
+        except psutil.Error:
+            pass
+
+
+def kill_tree(pid: int) -> None:
+    kill_all(tree(pid))
 
 
 def default_cwd(command: str) -> str | None:

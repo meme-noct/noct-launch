@@ -12,10 +12,11 @@ import time
 from collections.abc import Callable
 
 from . import custom
-from .custom import CustomState, Settings
+from .custom import CustomState
 from .logs import LogStore, decode_output
 from .models import Program
-from .procutil import clean_env, default_cwd
+from .procutil import clean_env, default_cwd, kill_tree
+from .settings import Settings
 
 # 操作のコマンドを起動できなかったときの印(Windows の終了コードは
 # 符号なしなので、負の値と重ならない)
@@ -168,7 +169,7 @@ class CustomController:
             try:
                 code = proc.wait(timeout=self.settings.op_timeout)
             except subprocess.TimeoutExpired:
-                custom.kill_tree(proc.pid)
+                kill_tree(proc.pid)
                 log.write("===== タイムアウトしたため強制終了しました\n".encode())
                 return None
             log.write(f"===== exit code {code}\n".encode())
