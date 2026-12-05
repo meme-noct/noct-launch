@@ -1,5 +1,5 @@
 // UI の DOM の配線と描画。DOM に触らないロジックは ui.js(そちらはテストがある)。
-import { CMD_KEYS, copyName, errorMessage, esc, expandTemplate, linkify, listHtml, moveId, renameCheck } from './ui.js';
+import { CMD_KEYS, copyName, errorMessage, esc, expandTemplate, idFromName, linkify, listHtml, moveId, renameCheck } from './ui.js';
 
 const $ = s => document.querySelector(s);
 let programs = [], editingId = null, logId = null;
@@ -102,6 +102,11 @@ $('#tpl-apply').onclick = () => {
     for (const k of CMD_KEYS) f['c_' + k].value = cmds[k];
   } catch (e) { alert(e.message); }
 };
+
+// ID 欄に移ったとき、未入力なら名前から候補を入れる(入力済みは触らない)
+$('#form').prog_id.addEventListener('focus', ev => {
+  if (!ev.target.value) ev.target.value = idFromName($('#form').name.value);
+});
 
 $('#add').onclick = () => openEdit(null);
 $('#edit-cancel').onclick = () => $('#edit').close('cancel');

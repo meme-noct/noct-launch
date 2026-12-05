@@ -91,6 +91,15 @@ export function cardHtml(p) {
   </div>`;
 }
 
+// 名前から ID の候補を作る(ID 欄の入力補助)。全角英数は NFKC で半角にし、小文字にして、
+// 前後の空白を除いたうえで、途中の空白(連続は1つにまとめて)は「-」にする。
+// ID に使えない文字(日本語や記号)は捨てる。先頭の「-」は使えないので除き、32 文字までにする。
+// 使える文字が残らなければ空文字(利用者が決める)。
+export function idFromName(name) {
+  return name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '-')
+    .replace(/[^a-z0-9_-]/g, '').replace(/^-+/, '').slice(0, 32);
+}
+
 // 複製した項目の名前の初期値(一覧で元と見分けるため。保存前に利用者が直せる)
 export function copyName(name) {
   return `${name} のコピー`;

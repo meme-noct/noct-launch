@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import {
-  availability, cardHtml, copyName, errorMessage, esc, expandTemplate, fmtMem, fmtUp,
+  availability, cardHtml, copyName, errorMessage, idFromName, esc, expandTemplate, fmtMem, fmtUp,
   linkify, listHtml, moveId, renameCheck, spark,
 } from '../../src/noct_launch/static/ui.js';
 
@@ -164,6 +164,18 @@ describe('複製', () => {
     assert.match(cardHtml(cli('stopped')), /data-a="copy"/);
     assert.notEqual(copyName('App'), 'App');
     assert.ok(copyName('App').startsWith('App'));
+  });
+});
+
+describe('idFromName', () => {
+  test('名前から ID の書式に合う候補を作る', () => {
+    // ID 欄の自動入力が、サーバーに弾かれる ID(大文字・日本語・先頭の -・33文字以上)を入れないようにする
+    assert.equal(idFromName('Hoge-Fuga'), 'hoge-fuga');
+    assert.equal(idFromName('クラウド９'), '9');
+    assert.equal(idFromName('何か。'), '');
+    assert.equal(idFromName('-a b'), 'a-b');
+    assert.equal(idFromName('  My  App  '), 'my-app');  // 前後の空白は捨て、途中の空白は「-」1つ
+    assert.equal(idFromName('a'.repeat(40)).length, 32);
   });
 });
 
