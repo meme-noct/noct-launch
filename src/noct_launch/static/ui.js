@@ -84,10 +84,16 @@ export function cardHtml(p) {
       ${!custom ? '<button data-a="open-terminal" title="作業フォルダでターミナルを開く">&gt;_</button>'
         : c.terminal ? '<button data-a="open-terminal" title="ターミナルコマンドを実行する">&gt;_</button>' : ''}
       <button data-a="edit">編集</button>
+      <button data-a="copy" title="この設定をもとに新しい項目を追加する">複製</button>
       <button data-a="del">削除</button>
     </div>
     ${stats ? `<div class="stats">${stats}</div>` : ''}
   </div>`;
+}
+
+// 複製した項目の名前の初期値(一覧で元と見分けるため。保存前に利用者が直せる)
+export function copyName(name) {
+  return `${name} のコピー`;
 }
 
 export function listHtml(programs) {

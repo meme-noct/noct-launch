@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import {
-  availability, cardHtml, errorMessage, esc, expandTemplate, fmtMem, fmtUp,
+  availability, cardHtml, copyName, errorMessage, esc, expandTemplate, fmtMem, fmtUp,
   linkify, listHtml, moveId, renameCheck, spark,
 } from '../../src/noct_launch/static/ui.js';
 
@@ -155,6 +155,15 @@ describe('renameCheck', () => {
       assert.deepEqual(renameCheck(custom(s)), { blocked: false, unsure: true });
     }
     assert.equal(renameCheck(cli('stopped')).unsure, false);
+  });
+});
+
+describe('複製', () => {
+  test('カードに複製ボタンがあり、複製の名前は元と区別できる', () => {
+    // 複製した項目が一覧で元と同じ名前になり、どちらか分からなくなるのを防ぐ
+    assert.match(cardHtml(cli('stopped')), /data-a="copy"/);
+    assert.notEqual(copyName('App'), 'App');
+    assert.ok(copyName('App').startsWith('App'));
   });
 });
 

@@ -1,5 +1,5 @@
 // UI の DOM の配線と描画。DOM に触らないロジックは ui.js(そちらはテストがある)。
-import { CMD_KEYS, errorMessage, esc, expandTemplate, linkify, listHtml, moveId, renameCheck } from './ui.js';
+import { CMD_KEYS, copyName, errorMessage, esc, expandTemplate, linkify, listHtml, moveId, renameCheck } from './ui.js';
 
 const $ = s => document.querySelector(s);
 let programs = [], editingId = null, logId = null;
@@ -46,13 +46,14 @@ async function loadLog() {
   if (atBottom) el.scrollTop = el.scrollHeight;
 }
 
-function openEdit(p) {
-  editingId = p?.id ?? null;
-  $('#edit-title').textContent = p ? '編集' : '追加';
+// copy が true なら、選択項目 p の設定を初期値にした「追加」として開く(ID は空にして利用者に決めてもらう)
+function openEdit(p, copy = false) {
+  editingId = copy ? null : p?.id ?? null;
+  $('#edit-title').textContent = copy ? '複製' : p ? '編集' : '追加';
   const f = $('#form');
-  f.name.value = p?.name ?? ''; f.command.value = p?.command ?? ''; f.cwd.value = p?.cwd ?? ''; f.url.value = p?.url ?? '';
+  f.name.value = copy ? copyName(p.name) : p?.name ?? ''; f.command.value = p?.command ?? ''; f.cwd.value = p?.cwd ?? ''; f.url.value = p?.url ?? '';
   // ID は自動で決めない(後から変えにくいので、利用者が必ず決める)
-  f.prog_id.value = p?.id ?? ''; $('#id-note').hidden = !p; $('#edit-err').textContent = '';
+  f.prog_id.value = copy ? '' : p?.id ?? ''; $('#id-note').hidden = !p || copy; $('#edit-err').textContent = '';
   f.kind.value = p?.kind ?? 'cli';
   for (const k of CMD_KEYS) f['c_' + k].value = p?.commands?.[k] ?? '';
   loadTemplates();
@@ -144,6 +145,7 @@ $('#list').addEventListener('click', ev => {
   const b = ev.target.closest('button[data-a]'); if (!b) return;
   const id = b.closest('.card').dataset.id, a = b.dataset.a, p = programs.find(x => x.id === id);
   if (a === 'edit') return openEdit(p);
+  if (a === 'copy') return openEdit(p, true);
   if (a === 'log') { logId = id; logText = null; $('#log-title').textContent = p.name; $('#log').showModal(); return loadLog(); }
   if (a === 'del') {
     const note = p.kind === 'custom' ? '登録だけを消し、仮想環境は停止しません' : '実行中なら停止します';
