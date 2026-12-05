@@ -16,7 +16,7 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel
 
-from .core.audit import AuditLog, describe_client
+from .core.audit import AuditLog, DeniedLog, describe_client
 from .core.manager import Manager
 from .core.models import ProgramIn
 from .custom.templates import load_templates
@@ -78,19 +78,22 @@ def _cookie_name(request: Request) -> str:
 
 manager: Manager | None = None
 audit: AuditLog | None = None
+denied: DeniedLog | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global manager, audit
+    global manager, audit, denied
     manager = Manager()
     audit = AuditLog(manager.home / "operations.log")
+    denied = DeniedLog(manager.home / "denied.log")
     for loop in (manager.sampler_loop, manager.custom_loop):
         threading.Thread(target=loop, daemon=True).start()
     yield
     # 管理下のプログラムは止めない(次の起動で runs.json から再接続する)
     manager.close()
     audit.close()
+    denied.close()
 
 
 app = FastAPI(title="noct-launch", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -106,9 +109,11 @@ async def local_only(request: Request, call_next):
     """
     host = (request.headers.get("host") or "").rsplit(":", 1)[0]
     if host not in LOCAL_HOSTS:
+        _denied(request, "bad-host")
         return JSONResponse({"detail": "bad host"}, status_code=403)
     origin = request.headers.get("origin")
     if origin and urlsplit(origin).hostname not in LOCAL_HOSTS:
+        _denied(request, "bad-origin")
         return JSONResponse({"detail": "bad origin"}, status_code=403)
     # Origin が付かない書き込み(古い形式のフォーム送信など)も、ブラウザが付ける
     # Sec-Fetch-Site で弾く。ヘッダのない非ブラウザのクライアント(curl 等)は通す。
@@ -118,8 +123,30 @@ async def local_only(request: Request, call_next):
         and site is not None
         and site not in ALLOWED_FETCH_SITES
     ):
+        _denied(request, "cross-site")
         return JSONResponse({"detail": "cross-site request"}, status_code=403)
     return await _require_token(request, call_next)
+
+
+def _denied(request: Request, reason: str) -> None:
+    """弾いたリクエストを denied.log に残す。URL はクエリを除く(トークンを書かないため)。"""
+    if denied is None:
+        return
+    c = request.client
+    h = request.headers
+    denied.record(
+        reason,
+        request.method,
+        request.url.path,
+        c.host if c else None,
+        c.port if c else None,
+        h.get("user-agent"),
+        {
+            "host": h.get("host"),
+            "origin": h.get("origin"),
+            "sec-fetch-site": h.get("sec-fetch-site"),
+        },
+    )
 
 
 @app.middleware("http")
@@ -147,6 +174,7 @@ async def _require_token(request: Request, call_next):
     query = request.query_params.get("token")
     if request.url.path == "/" and query is not None:
         if not _token_ok(query):
+            _denied(request, "bad-token")
             return HTMLResponse(UNAUTHORIZED_HTML, status_code=401)
         resp = RedirectResponse("/", status_code=303)
         resp.set_cookie(
@@ -160,6 +188,7 @@ async def _require_token(request: Request, call_next):
         return resp
     if _token_ok(request.cookies.get(name)):
         return await call_next(request)
+    _denied(request, "no-token")
     if request.url.path.startswith("/api/"):
         return JSONResponse({"detail": "unauthorized"}, status_code=401)
     return HTMLResponse(UNAUTHORIZED_HTML, status_code=401)

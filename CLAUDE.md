@@ -29,7 +29,7 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
   - `models.py`: 項目の定義(`Program` / `ProgramIn` / `Commands`)と ID の検証。
   - `logs.py`: ログファイル(`logs/`)の置き場所・一覧・掃除・改名・末尾の読み出し、見出し行(`=====`)の書き込みと、表示用のデコード(UTF-8 / OEM コードページの混在、ANSI の除去)。
   - `settings.py`: `settings.toml` の読み込みと雛形の生成(形式は公開仕様として `docs/settings.md`)。
-  - `audit.py`: 利用者の操作の記録(`operations.log`、ローテーションあり)。`app.py` から使う。
+  - `audit.py`: 利用者の操作の記録(`operations.log`)と、弾いたアクセスの記録(`denied.log`)。どちらもローテーションあり。`app.py` から使う。
   - `files.py`: data/ 以下の設定ファイルの読み書きの定型(BOM 付きの読み込み、雛形の作成、JSON の安全な保存)。
 - `custom/`: カスタム型。コマンドの取り決めと `programs.json` の形式は公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
   - `controller.py`: 操作(起動・停止・再起動をスレッドで実行)、状態の取得、統計のモニタ。`Manager.custom` から使う。`loop` が(既定で)5秒ごとに状態コマンドを実行する。

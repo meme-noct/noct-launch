@@ -2,9 +2,10 @@
 
 import os
 import socket
+import time
 
 from noct_launch.core import audit
-from noct_launch.core.audit import AuditLog, describe_client
+from noct_launch.core.audit import AuditLog, DeniedLog, describe_client
 
 
 def test_record_appends_one_line_per_operation(tmp_path):
@@ -43,6 +44,41 @@ def test_describe_client_unknown():
     """
     assert describe_client(None, None, "ua") == "client=?"
     assert "pid=?" in describe_client("127.0.0.1", 1, None)
+
+
+def _denied(log, reason="no-token", ua="ua", path="/api/programs", host="h"):
+    log.record(reason, "GET", path, "127.0.0.1", 1, ua, {"host": host})
+
+
+def test_denied_collapses_repeats_and_reports_count(tmp_path):
+    """同じ理由・接続元・UA の拒否は、時間枠内で1行にまとまり、省いた回数が次の行に残ること。
+    再起動後の古いブラウザタブが2秒ごとに 401 を起こしても、ログが埋まらず、
+    しかも別の理由・別のクライアントの試行は見落とさないようにする。
+    """
+    log = DeniedLog(tmp_path / "denied.log", window=0.2)
+    for _ in range(5):
+        _denied(log)
+    _denied(log, reason="bad-host")  # 理由が違えば別
+    _denied(log, ua="curl")  # UA が違えば別
+    time.sleep(0.3)
+    _denied(log)  # 枠を過ぎたので書く。省いた4回を添える
+    log.close()
+    lines = (tmp_path / "denied.log").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 4
+    assert "suppressed" not in "".join(lines[:3])
+    assert lines[3].endswith("suppressed=4")
+
+
+def test_denied_sanitizes_attacker_controlled_values(tmp_path):
+    """パス・Host など相手が決められる値に改行や長い文字列があっても、1行・短いままであること。
+    攻撃者がログに偽の行を紛れ込ませたり、ファイルを膨らませたりできないようにする。
+    """
+    log = DeniedLog(tmp_path / "denied.log")
+    _denied(log, path="/a\nFAKE LINE", host='x"\r\n' + "y" * 1000)
+    log.close()
+    lines = (tmp_path / "denied.log").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert len(lines[0]) < 800
 
 
 def test_rotates_when_over_size(tmp_path, monkeypatch):

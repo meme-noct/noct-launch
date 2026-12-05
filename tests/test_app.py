@@ -86,6 +86,25 @@ def test_requires_token(anon):
     assert anon.get("/api/programs").status_code == 401
 
 
+def test_denied_requests_are_logged_without_token(anon, tmp_path):
+    """弾いたリクエスト(Host・Origin・クロスサイト・トークンなし/誤り)が denied.log に
+    理由つきで残り、URL のクエリに入っていたトークン(誤った値)は書かれないこと。
+    不正なアクセスの試行を後から追えるようにしつつ、ログ経由でトークンが漏れないようにする。
+    """
+    anon.get("/?token=secret-guess")
+    anon.get("/api/programs")
+    anon.get("/api/programs", headers={"Host": "evil.example"})
+    anon.post("/api/programs", headers={"Origin": "http://evil.example"}, json={})
+    anon.post("/api/programs", headers={"Sec-Fetch-Site": "cross-site"}, json={})
+
+    text = (tmp_path / "denied.log").read_text(encoding="utf-8")
+    assert "secret-guess" not in text and "?token" not in text
+    reasons = [ln.split(" ")[2] for ln in text.splitlines()]  # 日付・時刻の次
+    assert reasons == ["bad-token", "no-token", "bad-host", "bad-origin", "cross-site"]
+    assert 'host="evil.example"' in text
+    assert 'origin="http://evil.example"' in text
+
+
 def test_token_exchanged_for_cookie(anon):
     """トークンを URL に残さず(リダイレクトで消す)、JS から読めず
     他サイト起点のリクエストに付かない Cookie に交換すること。

@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import itertools
 import logging
+import threading
+import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -100,9 +102,76 @@ class AuditLog:
             line += f" {_one_line(detail)}"
         if client:
             line += f" {client}"
+        self.write(line)
+
+    def write(self, line: str) -> None:
+        """日時を付けて1行追記する(呼び出し側で1行にしておくこと)。"""
         self._logger.info(line)
 
     def close(self) -> None:
         for h in list(self._logger.handlers):
             h.close()
             self._logger.removeHandler(h)
+
+
+# 同じ接続元・同じ理由の拒否を、この秒数に1行へまとめる
+DENIED_WINDOW = 60.0
+_DENIED_MAX_KEYS = 1000
+_VALUE_MAX = 200
+
+
+def _clip(value: object) -> str:
+    """攻撃者が決められる値(パス・Host・Origin など)を、1行・短く・引用符なしにする。"""
+    return _one_line(value or "-")[:_VALUE_MAX].replace('"', "'")
+
+
+class DeniedLog:
+    """不正なアクセスとして弾いたリクエストの記録(data/denied.log)。操作の記録とは別ファイル。
+
+    トークンを書かないよう、URL はクエリを除いたパスだけを受け取る。
+    ブラウザの古いタブがランチャーの再起動後も2秒ごとに 401 を起こすので、
+    同じ(理由, 接続元 IP, UA)は DENIED_WINDOW 秒に1行へまとめ、
+    間に省いた回数は次の行に suppressed=N で添える。
+    """
+
+    def __init__(self, path: Path, window: float | None = None) -> None:
+        self._log = AuditLog(path)
+        self._window = DENIED_WINDOW if window is None else window
+        self._lock = threading.Lock()
+        # key -> [最後に書いた時刻, 省いた回数]
+        self._seen: dict[tuple, list[float]] = {}
+
+    def record(
+        self,
+        reason: str,
+        method: str,
+        path: str,
+        host: str | None,
+        port: int | None,
+        user_agent: str | None,
+        headers: dict[str, str | None],
+    ) -> None:
+        """headers は記録したいヘッダ(Host・Origin など)の名前と値。失敗しても例外は出さない。"""
+        key = (reason, host, user_agent)
+        now = time.monotonic()
+        with self._lock:
+            entry = self._seen.get(key)
+            if entry and now - entry[0] < self._window:
+                entry[1] += 1
+                return
+            suppressed = int(entry[1]) if entry else 0
+            if len(self._seen) >= _DENIED_MAX_KEYS:  # 攻撃でも際限なく増やさない
+                self._seen = {
+                    k: v for k, v in self._seen.items() if now - v[0] < self._window
+                }
+            self._seen[key] = [now, 0]
+        # プロセスの特定(重い)は、行を書くときだけ。ロックの外で行う
+        parts = [reason, _clip(method), _clip(path)]
+        parts.append(describe_client(host, port, user_agent))
+        parts += [f'{k}="{_clip(v)}"' for k, v in headers.items()]
+        if suppressed:
+            parts.append(f"suppressed={suppressed}")
+        self._log.write(" ".join(parts))
+
+    def close(self) -> None:
+        self._log.close()
