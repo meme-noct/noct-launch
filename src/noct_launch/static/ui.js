@@ -72,7 +72,7 @@ export function cardHtml(p) {
     ? `<div class="detail">${esc(p.detail || '')}${p.error ? ` <span class="error">${esc(p.error)}</span>` : ''}</div>`
     : `<div class="cmd" title="${esc(p.command)}">${esc(p.command)}</div>`;
   return `<div class="card" data-id="${esc(p.id)}">
-    <div><span class="handle" draggable="true" title="ドラッグで並べ替え">⠿</span><span class="name">${esc(p.name)}</span>${custom ? '<span class="kind">カスタム型</span>' : ''}${p.state === 'none' ? '' : `<span class="badge ${esc(p.state)}">${LABEL[p.state] ?? esc(p.state)}</span>`}
+    <div><span class="handle" draggable="true" title="ドラッグで並べ替え">⠿</span><span class="name">${esc(p.name)}</span>${custom ? '<span class="kind">カスタム</span>' : ''}${p.state === 'none' ? '' : `<span class="badge ${esc(p.state)}">${LABEL[p.state] ?? esc(p.state)}</span>`}
       ${sub}</div>
     <div class="actions">
       <button data-a="start" ${canStart?'':'disabled'} ${noStart?'title="起動コマンドが未設定です"':''}>起動</button>

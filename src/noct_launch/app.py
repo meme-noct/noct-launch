@@ -16,6 +16,7 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel
 
+from .core.audit import AuditLog, describe_client
 from .core.manager import Manager
 from .core.models import ProgramIn
 from .custom.templates import load_templates
@@ -76,17 +77,20 @@ def _cookie_name(request: Request) -> str:
 
 
 manager: Manager | None = None
+audit: AuditLog | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global manager
+    global manager, audit
     manager = Manager()
+    audit = AuditLog(manager.home / "operations.log")
     for loop in (manager.sampler_loop, manager.custom_loop):
         threading.Thread(target=loop, daemon=True).start()
     yield
     # 管理下のプログラムは止めない(次の起動で runs.json から再接続する)
     manager.close()
+    audit.close()
 
 
 app = FastAPI(title="noct-launch", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -177,11 +181,40 @@ def _http_errors():
         raise HTTPException(409, str(e))
 
 
-def _guard(fn, pid: str):
-    """起動・停止などの操作を実行して、操作後の項目を返す。"""
+def _audited(request: Request, action: str | None, pid: str, fn, detail: str = ""):
+    """fn() を実行し、成功・失敗を操作の記録(operations.log)に残す。action が None なら記録しない。
+
+    接続元は request から取る。失敗した場合は、例外をそのまま投げ直す。
+    """
+
+    def record(result: str, detail: object) -> None:
+        if action and audit:
+            c = request.client
+            client = describe_client(
+                c.host if c else None,
+                c.port if c else None,
+                request.headers.get("user-agent"),
+            )
+            audit.record(action, pid, result, detail, client)
+
+    try:
+        result = fn()
+    except Exception as e:
+        record("error", str(e) or type(e).__name__)
+        raise
+    record("ok", detail)
+    return result
+
+
+def _guard(request: Request, fn, pid: str, action: str | None = None):
+    """起動・停止などの操作を実行して、操作後の項目を返す。
+
+    action を渡すと操作の記録に残す。カスタム型の起動・停止・再起動は裏で実行されるので、
+    記録されるのは「受け付けたか」まで(結果はその項目のログに残る)。
+    """
     with _http_errors():
         try:
-            fn(pid)
+            _audited(request, action, pid, lambda: fn(pid))
         except OSError as e:
             raise HTTPException(400, f"failed to launch: {e}")
     return _view(pid)
@@ -220,9 +253,10 @@ def list_programs():
 
 
 @app.post("/api/programs", status_code=201)
-def create_program(body: ProgramIn):
+def create_program(body: ProgramIn, request: Request):
     with _http_errors():  # id の重複は 409
-        return _view(manager.create(body).id)
+        _audited(request, "create", body.id, lambda: manager.create(body), body.kind)
+        return _view(body.id)
 
 
 class OrderIn(BaseModel):
@@ -237,31 +271,32 @@ def reorder_programs(body: OrderIn):
 
 
 @app.put("/api/programs/{pid}")
-def update_program(pid: str, body: ProgramIn):
+def update_program(pid: str, body: ProgramIn, request: Request):
     with _http_errors():
-        p = manager.update(pid, body)
+        detail = f"-> {body.id}" if body.id != pid else ""
+        p = _audited(request, "update", pid, lambda: manager.update(pid, body), detail)
     return _view(p.id)  # id を変更した場合は新しい id
 
 
 @app.delete("/api/programs/{pid}", status_code=204)
-def delete_program(pid: str):
+def delete_program(pid: str, request: Request):
     with _http_errors():
-        manager.delete(pid)
+        _audited(request, "delete", pid, lambda: manager.delete(pid))
 
 
 @app.post("/api/programs/{pid}/start")
-def start(pid: str):
-    return _guard(manager.start, pid)
+def start(pid: str, request: Request):
+    return _guard(request, manager.start, pid, "start")
 
 
 @app.post("/api/programs/{pid}/stop")
-def stop(pid: str):
-    return _guard(manager.stop, pid)
+def stop(pid: str, request: Request):
+    return _guard(request, manager.stop, pid, "stop")
 
 
 @app.post("/api/programs/{pid}/restart")
-def restart(pid: str):
-    return _guard(manager.restart, pid)
+def restart(pid: str, request: Request):
+    return _guard(request, manager.restart, pid, "restart")
 
 
 class MonitorIn(BaseModel):
@@ -277,13 +312,13 @@ def set_monitor(pid: str, body: MonitorIn):
 
 
 @app.post("/api/programs/{pid}/open-explorer")
-def open_explorer(pid: str):
-    return _guard(manager.open_explorer, pid)
+def open_explorer(pid: str, request: Request):
+    return _guard(request, manager.open_explorer, pid)
 
 
 @app.post("/api/programs/{pid}/open-terminal")
-def open_terminal(pid: str):
-    return _guard(manager.open_terminal, pid)
+def open_terminal(pid: str, request: Request):
+    return _guard(request, manager.open_terminal, pid, "terminal")
 
 
 @app.get("/api/programs/{pid}/log", response_class=PlainTextResponse)

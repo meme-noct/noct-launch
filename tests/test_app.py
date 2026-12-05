@@ -193,6 +193,33 @@ def test_lifecycle_via_api(client):
     assert client.get("/api/programs").json() == []
 
 
+def test_operations_are_recorded(client, tmp_path):
+    """項目の追加・編集・削除と起動・停止の操作(失敗も)が operations.log に残り、
+    記録しない約束の操作(エクスプローラーを開く)は残らないこと。
+    後から「いつ誰が何をしたか」を追えるようにしつつ、ログが雑多にならないようにする。
+    """
+    client.post("/api/programs", json={"id": "s", "name": "s", "command": SLEEPER})
+    client.post("/api/programs/s/start")
+    client.post("/api/programs/s/start")  # 実行中なので失敗する
+    client.post("/api/programs/s/open-explorer")
+    client.post("/api/programs/s/stop")
+    client.put("/api/programs/s", json={"id": "t", "name": "s", "command": SLEEPER})
+    client.delete("/api/programs/t")
+
+    lines = (tmp_path / "operations.log").read_text(encoding="utf-8").splitlines()
+    # 日時(日付と時刻)と、末尾の接続元(client=...)を除く
+    got = [ln.split(" ", 2)[2].split(" client=")[0] for ln in lines]
+    assert all(' ua="' in ln and " client=" in ln for ln in lines)
+    assert got == [
+        "create s ok cli",
+        "start s ok",
+        "start s error already running",
+        "stop s ok",
+        "update s ok -> t",
+        "delete t ok",
+    ]
+
+
 def test_reorder_via_api(client):
     """並び替え API が反映されること。
     パス order が pid と解釈されるルート定義順の誤りも検出する。

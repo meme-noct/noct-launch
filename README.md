@@ -13,7 +13,7 @@ Windows 専用の、常駐 CLI プログラム用ランチャー
 
 ## セットアップ
 
-必要なもの: Windows、[uv](https://docs.astral.sh/uv/)(Python 本体は uv で入ります)
+必要なもの: [uv](https://docs.astral.sh/uv/)(Python 本体は uv で入ります)
 
 ```powershell
 git clone git@github.com:meme-noct/noct-launch.git
