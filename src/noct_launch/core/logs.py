@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 # ログの保存日数(これより古いログは削除する)
-LOG_RETENTION_DAYS = 14
+LOG_RETENTION_DAYS = 7
 
 # ターミナル用のエスケープシーケンス(色指定などの CSI と、タイトル設定などの OSC)。
 # ブラウザの <pre> では解釈されず ESC がゴミとして見えるので、表示時に取り除く。

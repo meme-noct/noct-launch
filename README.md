@@ -45,7 +45,7 @@ uv run noct-launch
 
 ## データの保存先
 
-リポジトリ直下の `data/` に、プログラム定義(`programs.json`)、実行中のプログラムの記録(`runs.json`)、ログ(`logs/<id>.YYYY-MM-DD_HHMMSS.log`。起動ごとに分け、最終更新から14日を過ぎたものは削除)を保存します。環境変数 `NOCT_LAUNCH_HOME` で変更できます。
+リポジトリ直下の `data/` に、プログラム定義(`programs.json`)、実行中のプログラムの記録(`runs.json`)、ログ(`logs/<id>.YYYY-MM-DD_HHMMSS.log`。起動ごとに分け、最終更新から7日を過ぎたものは削除)を保存します。環境変数 `NOCT_LAUNCH_HOME` で変更できます。
 
 ## 設定
 
