@@ -16,7 +16,7 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel
 
-from .core.audit import AuditLog, DeniedLog, describe_client
+from .core.audit import DeniedLog, OperationLog, describe_client
 from .core.manager import Manager
 from .core.models import ProgramIn
 from .custom.templates import load_templates
@@ -77,7 +77,7 @@ def _cookie_name(request: Request) -> str:
 
 
 manager: Manager | None = None
-audit: AuditLog | None = None
+audit: OperationLog | None = None
 denied: DeniedLog | None = None
 
 
@@ -85,7 +85,7 @@ denied: DeniedLog | None = None
 async def lifespan(app: FastAPI):
     global manager, audit, denied
     manager = Manager()
-    audit = AuditLog(manager.home / "operations.log")
+    audit = OperationLog(manager.home / "operations.log")
     denied = DeniedLog(manager.home / "denied.log")
     for loop in (manager.sampler_loop, manager.custom_loop):
         threading.Thread(target=loop, daemon=True).start()

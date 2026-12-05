@@ -1,18 +1,18 @@
-"""操作の記録(core/audit.py)のテスト。"""
+"""監査ログ(core/audit.py)のテスト。"""
 
 import os
 import socket
 import time
 
 from noct_launch.core import audit
-from noct_launch.core.audit import AuditLog, DeniedLog, describe_client
+from noct_launch.core.audit import DeniedLog, OperationLog, describe_client
 
 
 def test_record_appends_one_line_per_operation(tmp_path):
     """1操作が1行で残り、結果と詳細が読み取れること。
     改行を含むエラーメッセージでも行が割れると、後から grep や目視で追えなくなる。
     """
-    log = AuditLog(tmp_path / "operations.log")
+    log = OperationLog(tmp_path / "operations.log")
     log.record("start", "web", "ok")
     log.record("update", "web", "error", "line1\nline2")
     log.close()
@@ -87,7 +87,7 @@ def test_rotates_when_over_size(tmp_path, monkeypatch):
     """
     monkeypatch.setattr(audit, "MAX_BYTES", 200)
     monkeypatch.setattr(audit, "BACKUP_COUNT", 2)
-    log = AuditLog(tmp_path / "operations.log")
+    log = OperationLog(tmp_path / "operations.log")
     for i in range(50):
         log.record("start", f"p{i}", "ok")
     log.close()
@@ -101,6 +101,6 @@ def test_unwritable_path_does_not_raise(tmp_path):
     """
     blocker = tmp_path / "file"
     blocker.write_text("x")
-    log = AuditLog(blocker / "operations.log")  # 親がファイルなので作れない
+    log = OperationLog(blocker / "operations.log")  # 親がファイルなので作れない
     log.record("start", "web", "ok")
     log.close()
