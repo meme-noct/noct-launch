@@ -132,20 +132,27 @@ def _denied(request: Request, reason: str) -> None:
     """弾いたリクエストを denied.log に残す。URL はクエリを除く(トークンを書かないため)。"""
     if denied is None:
         return
-    c = request.client
     h = request.headers
     denied.record(
         reason,
         request.method,
         request.url.path,
-        c.host if c else None,
-        c.port if c else None,
-        h.get("user-agent"),
+        *_client(request),
         {
             "host": h.get("host"),
             "origin": h.get("origin"),
             "sec-fetch-site": h.get("sec-fetch-site"),
         },
+    )
+
+
+def _client(request: Request) -> tuple[str | None, int | None, str | None]:
+    """監査ログに渡す接続元(IP, ポート, UA)。分からないものは None。"""
+    c = request.client
+    return (
+        c.host if c else None,
+        c.port if c else None,
+        request.headers.get("user-agent"),
     )
 
 
@@ -210,21 +217,16 @@ def _http_errors():
         raise HTTPException(409, str(e))
 
 
-def _audited(request: Request, action: str | None, pid: str, fn, detail: str = ""):
-    """fn() を実行し、成功・失敗を操作の記録(operations.log)に残す。action が None なら記録しない。
+def _audited(request: Request, action: str, pid: str, fn, detail: str = ""):
+    """fn() を実行し、成功・失敗を操作の記録(operations.log)に残す。
 
     接続元は request から取る。失敗した場合は、例外をそのまま投げ直す。
     """
 
-    def record(result: str, detail: object) -> None:
-        if action and audit:
-            c = request.client
-            client = describe_client(
-                c.host if c else None,
-                c.port if c else None,
-                request.headers.get("user-agent"),
-            )
-            audit.record(action, pid, result, detail, client)
+    def record(result: str, info: object) -> None:
+        if audit:
+            client = describe_client(*_client(request))
+            audit.record(action, pid, result, info, client)
 
     try:
         result = fn()
@@ -235,18 +237,23 @@ def _audited(request: Request, action: str | None, pid: str, fn, detail: str = "
     return result
 
 
-def _guard(request: Request, fn, pid: str, action: str | None = None):
-    """起動・停止などの操作を実行して、操作後の項目を返す。
-
-    action を渡すと操作の記録に残す。カスタム型の起動・停止・再起動は裏で実行されるので、
-    記録されるのは「受け付けたか」まで(結果はその項目のログに残る)。
-    """
+def _guard(fn, pid: str):
+    """起動・停止などの操作を実行して、操作後の項目を返す。"""
     with _http_errors():
         try:
-            _audited(request, action, pid, lambda: fn(pid))
+            fn(pid)
         except OSError as e:
             raise HTTPException(400, f"failed to launch: {e}")
     return _view(pid)
+
+
+def _audited_guard(request: Request, action: str, fn, pid: str):
+    """_guard に操作の記録を付けたもの。
+
+    カスタム型の起動・停止・再起動は裏で実行されるので、記録されるのは
+    「受け付けたか」まで(結果はその項目のログに残る)。
+    """
+    return _guard(lambda p: _audited(request, action, p, lambda: fn(p)), pid)
 
 
 @app.get("/")
@@ -315,17 +322,17 @@ def delete_program(pid: str, request: Request):
 
 @app.post("/api/programs/{pid}/start")
 def start(pid: str, request: Request):
-    return _guard(request, manager.start, pid, "start")
+    return _audited_guard(request, "start", manager.start, pid)
 
 
 @app.post("/api/programs/{pid}/stop")
 def stop(pid: str, request: Request):
-    return _guard(request, manager.stop, pid, "stop")
+    return _audited_guard(request, "stop", manager.stop, pid)
 
 
 @app.post("/api/programs/{pid}/restart")
 def restart(pid: str, request: Request):
-    return _guard(request, manager.restart, pid, "restart")
+    return _audited_guard(request, "restart", manager.restart, pid)
 
 
 class MonitorIn(BaseModel):
@@ -341,13 +348,13 @@ def set_monitor(pid: str, body: MonitorIn):
 
 
 @app.post("/api/programs/{pid}/open-explorer")
-def open_explorer(pid: str, request: Request):
-    return _guard(request, manager.open_explorer, pid)
+def open_explorer(pid: str):
+    return _guard(manager.open_explorer, pid)  # 記録しない(操作の記録の対象外)
 
 
 @app.post("/api/programs/{pid}/open-terminal")
 def open_terminal(pid: str, request: Request):
-    return _guard(request, manager.open_terminal, pid, "terminal")
+    return _audited_guard(request, "terminal", manager.open_terminal, pid)
 
 
 @app.get("/api/programs/{pid}/log", response_class=PlainTextResponse)
