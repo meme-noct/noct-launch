@@ -23,6 +23,7 @@ from helpers import (
 
 from noct_launch.core import manager
 from noct_launch.core.manager import Manager
+from noct_launch.core.models import ProgramIn
 
 # ---- 保存と並び順 ------------------------------------------------------------
 
@@ -273,9 +274,9 @@ def test_delete_stops_running(mgr):
     assert not psutil.pid_exists(pid)
 
 
-def _cwd_of_started(mgr, command):
+def _cwd_of_started(mgr, command, **kw):
     cmd = pyc("import os; print('cwd=' + os.getcwd())")
-    p = mgr.create(prog(command or cmd))
+    p = mgr.create(prog(command or cmd, **kw))
     mgr.start(p.id)
     wait_until(lambda: mgr.status(p.id)["state"] != "running")
     return mgr.read_log(p.id)
@@ -287,6 +288,27 @@ def test_cwd_defaults_to_command_parent(mgr):
     """
     log = _cwd_of_started(mgr, None)
     assert f"cwd={Path(sys.executable).parent}" in log
+
+
+def test_explicit_cwd_wins(mgr, tmp_path):
+    """利用者が指定した作業フォルダが、既定値(コマンドの親フォルダ)より優先され、
+    📁 / ターミナルが開くフォルダも起動時と同じになること。
+    """
+    d = tmp_path / "w"
+    d.mkdir()
+    log = _cwd_of_started(mgr, None, cwd=str(d))
+    assert f"cwd={d}" in log
+    assert mgr._workdir(mgr.list()[0].id) == str(d)
+
+
+def test_cwd_kept_only_for_cli(tmp_path):
+    """cwd は CLI 型だけが持ち、カスタム型の programs.json には混ざらないこと。"""
+    cli = ProgramIn(id="a", name="a", command="x.exe", cwd=" C:\\w ")
+    assert cli.cwd == "C:\\w" and cli.dump()["cwd"] == "C:\\w"
+    custom = ProgramIn(
+        id="b", name="b", kind="custom", cwd="C:\\w", commands={"start": "x"}
+    )
+    assert "cwd" not in custom.dump()
 
 
 # ---- id の重複・変更と種類の変更 ------------------------------------------

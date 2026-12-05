@@ -70,6 +70,8 @@ class ProgramBase(BaseModel):
     kind: Literal["cli", "custom"] = "cli"
     command: str = ""  # cli のときのみ
     commands: Commands | None = None  # custom のときのみ
+    # 作業フォルダ(cli のときのみ)。空ならコマンドの親フォルダ(フルパスでなければ起動元)
+    cwd: str = ""
     # UI から別タブで開くリンク先。空なら無し。javascript: 等を防ぐため http(s) のみ許可
     url: str = ""
 
@@ -86,11 +88,13 @@ class ProgramBase(BaseModel):
         # 種類に関係しない側は捨てる(保存時に混ざらないように)
         if self.kind == "cli":
             self.command = self.command.strip()
+            self.cwd = self.cwd.strip()
             self.commands = None
             if not self.command:
                 raise ValueError("コマンドを入力してください")
         else:
             self.command = ""
+            self.cwd = ""
             c = self.commands
             # コマンドはどれも任意(監視だけ・ターミナルを開くだけの項目も作れる)。
             # 何も設定されていない項目は、何もできないので保存させない
@@ -101,7 +105,11 @@ class ProgramBase(BaseModel):
     def dump(self) -> dict:
         """programs.json に書く形。種類に関係しない項目は出さない。"""
         d = self.model_dump()
-        d.pop("commands" if self.kind == "cli" else "command")
+        if self.kind == "cli":
+            d.pop("commands")
+        else:
+            d.pop("command")
+            d.pop("cwd")
         return d
 
 

@@ -332,7 +332,7 @@ class Manager:
             # 子の出力はファイルへ直接書かせる。パイプで受けると、ランチャーが
             # 終了したときに子の書き込みが失敗し、子が落ちることがあるため
             with self.logs.open_run(pid, "start", prog.command, started_at) as log:
-                proc = self._spawn(prog.command, env, log)
+                proc = self._spawn(prog.command, prog.cwd, env, log)
             try:
                 create_time = psutil.Process(proc.pid).create_time()
             except psutil.Error:  # 既に終了している。再接続の対象にしない
@@ -343,7 +343,7 @@ class Manager:
             self._save_runs()
 
     @staticmethod
-    def _spawn(command: str, env: dict[str, str], log) -> subprocess.Popen:
+    def _spawn(command: str, cwd: str, env: dict[str, str], log) -> subprocess.Popen:
         """ランチャーの終了に巻き込まれない形で子を起動する。
 
         - CREATE_NO_WINDOW: 子に専用の(ウィンドウのない)コンソールを持たせる。
@@ -359,6 +359,7 @@ class Manager:
         def popen(extra: int) -> subprocess.Popen:
             return popen_command(
                 command,
+                cwd=cwd,
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=log,
@@ -493,12 +494,13 @@ class Manager:
                 self._sample_one(r)
 
     def _workdir(self, pid: str) -> str:
-        """起動時と同じ作業フォルダ(コマンドの親フォルダ)。無ければ RuntimeError。"""
+        """起動時と同じ作業フォルダ(cwd。空ならコマンドの親フォルダ)。無ければ RuntimeError。"""
         prog = self.get(pid)
-        d = default_cwd(prog.command)
+        d = prog.cwd or default_cwd(prog.command)
         if not d:
             raise RuntimeError(
-                "作業フォルダを特定できません(コマンドがフルパスではありません)"
+                "作業フォルダを特定できません(作業フォルダが未設定で、"
+                "コマンドもフルパスではありません)"
             )
         if not os.path.isdir(d):
             raise RuntimeError(f"作業フォルダが存在しません: {d}")

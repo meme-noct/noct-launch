@@ -117,7 +117,7 @@ wsl -d Ubuntu -e sh -c "s=$(docker inspect -f '{{.State.Status}}' web) || exit 1
 ```jsonc
 [
   // CLI: command を常駐プロセスとして起動する
-  {"id": "foo-cmd", "kind": "cli", "name": "foo cmd", "command": "\"C:\\app\\foo.exe\" --port 8000", "url": "http://localhost:8000/", "order": 0},
+  {"id": "foo-cmd", "kind": "cli", "name": "foo cmd", "command": "\"C:\\app\\foo.exe\" --port 8000", "cwd": "C:\\work\\foo", "url": "http://localhost:8000/", "order": 0},
   // カスタム型
   {"id": "bar-env", "kind": "custom", "name": "bar environment", "url": "", "order": 1,
    "commands": {
@@ -138,7 +138,8 @@ wsl -d Ubuntu -e sh -c "s=$(docker inspect -f '{{.State.Status}}' web) || exit 1
   - 大文字小文字だけが違う ID は、同じ ID とみなします(重複として登録できません)。
   - `programs.json` から読み込むときは書式を確かめません。以前に自動生成された ID(`a1b2c3d4` のような8桁の16進数)や手で書いた ID も、そのまま使えます。
 - ID は UI から変更できます。変更すると、その項目のログファイルの名前も新しい ID に付け替えます。実行中(状態コマンドで分かる範囲)と、起動・停止・再起動の実行中は変更できません。外部のスクリプトなどで ID やログファイル名を使っている場合は、合わせて直してください。
-- `cli` の項目は `commands` を、`custom` の項目は `command` を持ちません(保存時に書きません)。
+- `cli` の項目は `commands` を、`custom` の項目は `command` と `cwd` を持ちません(保存時に書きません)。
+- `cwd` は `cli` の作業フォルダです。省略するか空にすると、`command` の実行ファイルがフルパスならその親フォルダで起動します(フルパスでなければ、ランチャーを起動したときのフォルダ)。UI の 📁(エクスプローラ)と `>_`(ターミナル)も、同じフォルダを開きます。`cwd` がない(以前の形式の)項目も、そのまま読めます。
 - `custom` では、`commands` のどれか1つ以上が空でないことが必要です。
 
 ### テンプレートを使うための前提

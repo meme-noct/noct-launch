@@ -50,7 +50,7 @@ function openEdit(p) {
   editingId = p?.id ?? null;
   $('#edit-title').textContent = p ? '編集' : '追加';
   const f = $('#form');
-  f.name.value = p?.name ?? ''; f.command.value = p?.command ?? ''; f.url.value = p?.url ?? '';
+  f.name.value = p?.name ?? ''; f.command.value = p?.command ?? ''; f.cwd.value = p?.cwd ?? ''; f.url.value = p?.url ?? '';
   // ID は自動で決めない(後から変えにくいので、利用者が必ず決める)
   f.prog_id.value = p?.id ?? ''; $('#id-note').hidden = !p; $('#edit-err').textContent = '';
   f.kind.value = p?.kind ?? 'cli';
@@ -124,7 +124,7 @@ $('#form').addEventListener('submit', async ev => {
   const kind = f.kind.value;
   const body = { id: f.prog_id.value, name: f.name.value, kind, url: f.url.value };
   if (kind === 'custom') body.commands = Object.fromEntries(CMD_KEYS.map(k => [k, f['c_' + k].value]));
-  else body.command = f.command.value;
+  else { body.command = f.command.value; body.cwd = f.cwd.value; }
   $('#edit-err').textContent = '';
   if (editingId && body.id !== editingId && !confirmRename(editingId, body.id)) return;
   try {

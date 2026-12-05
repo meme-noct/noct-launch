@@ -12,17 +12,17 @@ import psutil
 
 
 def popen_command(
-    command: str, *, env: dict[str, str] | None = None, **kw
+    command: str, *, cwd: str = "", env: dict[str, str] | None = None, **kw
 ) -> subprocess.Popen:
     """利用者が設定したコマンド文字列を子プロセスとして起動する。
 
     command は1つの文字列のまま渡す(Windows のコマンドライン解釈に従い、シェルは
-    使わない)。作業フォルダは default_cwd、環境変数は既定で clean_env()。
+    使わない)。作業フォルダは cwd(空なら default_cwd)、環境変数は既定で clean_env()。
     残りの引数(標準入出力、creationflags など)はそのまま Popen に渡す。
     """
     return subprocess.Popen(
         command,
-        cwd=default_cwd(command),
+        cwd=cwd or default_cwd(command),
         env=clean_env() if env is None else env,
         **kw,
     )
