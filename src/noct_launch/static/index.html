@@ -14,7 +14,7 @@
   a.btn:hover { background:#8882; }
   button:hover:not(:disabled) { background:#8882; }
   button:disabled { opacity:.4; cursor:default; }
-  .card { border:1px solid var(--bd); border-radius:8px; padding:10px 12px; margin-bottom:8px; display:grid; grid-template-columns: 1fr auto; gap:6px 12px; align-items:center; }
+  .card { border:1px solid var(--bd); border-radius:8px; padding:10px 12px; margin-bottom:8px; display:grid; grid-template-columns: minmax(0,1fr) auto; gap:6px 12px; align-items:center; }
   .handle { cursor:grab; color:var(--mu); user-select:none; margin-right:8px; padding:0 2px; }
   .card.dragging { opacity:.4; }
   .card.drop-before { box-shadow:0 -3px 0 0 var(--ok); }
@@ -71,7 +71,7 @@
     <label class="inline"><input type="radio" name="kind" value="custom"> カスタム(仮想環境など)</label>
   </div>
   <div id="cli-fields">
-    <label>コマンド(そのまま実行されます。実行ファイルのパスに空白があれば "C:\Program Files\App\app.exe" --flag のように、パス部分を " で囲む)</label><input name="command">
+    <label>コマンド(そのままシェルに渡されます。実行ファイルのパスに空白を含む場合は "C:\Program Files\App\app.exe" --flag のように、パス部分を " で囲んでください)</label><input name="command">
     <label>作業ディレクトリ(空ならコマンドの親フォルダ)</label><input name="cwd">
   </div>
   <div id="custom-fields">
