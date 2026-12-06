@@ -3,6 +3,7 @@ import {
   CMD_KEYS, DEFAULT_GROUP, copyName, dropMove, errorMessage, esc, expandTemplate, groupOf, idFromName,
   linkify, listHtml, moveGroup, renameCheck,
 } from './ui.js';
+import morphdom from './morphdom.js';
 
 const $ = s => document.querySelector(s);
 let units = [], groups = [DEFAULT_GROUP], editingId = null, logId = null;
@@ -24,15 +25,30 @@ async function api(method, url, body) {
   return r.status === 204 ? null : r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
 }
 
+// 一覧の DOM は作り直さず、今あるHTML要素に差分だけを書き込む(morphdom)。2秒ごとに作り直すと、
+// 開発者ツールの Elements の展開・フォーカス・ツールチップ・テキスト選択が毎回リセットせれるため。
+// カードとグループは data-id / data-group で対応づける(並べ替えでは要素を作り直さず移動する)
+const nodeKey = n => n.dataset?.id !== undefined ? 'unit:' + n.dataset.id
+  : n.dataset?.group !== undefined ? 'group:' + n.dataset.group : undefined;
 function render() {
-  $('#list').innerHTML = listHtml(units, groups, collapsed);
+  morphdom($('#list'), `<div>${listHtml(units, groups, collapsed)}</div>`, { childrenOnly: true, getNodeKey: nodeKey });
 }
 
+// 一覧の状態(units / groups)の世代番号。取得を始めるときと、画面側で状態を先に書き換えたとき
+// (actOptimistic)に進める。取得の結果は、始めた後に新しい状態が入っていなければだけ使う。
+// 遅れて届いた古い応答で、並べ替えた直後の並びが一瞬元に戻らないように
+let seq = 0, shownSeq = 0;
+
 async function refresh() {
+  const my = ++seq;
   try {
-    [units, groups] = await Promise.all([api('GET', '/api/units'), api('GET', '/api/groups')]);
-    $('#err').textContent = '';
-    if (!dragId) render();  // ドラッグ中に DOM を作り直すとドラッグが中断されるので止める
+    const [u, g] = await Promise.all([api('GET', '/api/units'), api('GET', '/api/groups')]);
+    if (my > shownSeq) {
+      [units, groups, shownSeq] = [u, g, my];
+      $('#err').textContent = '';
+      // ドラッグ中は描き直さない(ドラッグ中の目印のクラス dragging / drop-* が消えるため)
+      if (!dragId) render();
+    }
   }
   catch (e) { $('#err').textContent = 'サーバーに接続できません: ' + e.message; }
   if (logId && $('#log').open) loadLog();
@@ -43,6 +59,14 @@ async function act(fn) {
   try { await fn(); $('#err').textContent = ''; }
   catch (e) { $('#err').textContent = e.message; }
   refresh();
+}
+
+// units / groups を先に書き換えて描いてから、API を呼ぶ操作。呼び出しが終わるまでに始まった
+// 取得の結果は捨てる(サーバーが変更前の状態を返していることがあるため)。
+// 終わった後の refresh で、サーバーの状態に揃える(失敗したときは元に戻る)
+function actOptimistic(fn) {
+  shownSeq = ++seq; render();
+  return act(async () => { try { await fn(); } finally { shownSeq = ++seq; } });
 }
 
 let logText = null;
@@ -157,7 +181,9 @@ $('#form').addEventListener('submit', async ev => {
 // メトリクスのモニタのチェックボックス(カスタム型)
 $('#list').addEventListener('change', ev => {
   const box = ev.target.closest('input[data-a="monitor"]'); if (!box) return;
-  act(() => api('PUT', `/api/units/${box.closest('.card').dataset.id}/monitor`, { enabled: box.checked }));
+  const id = box.closest('.card').dataset.id, enabled = box.checked;
+  units = units.map(p => p.id === id ? { ...p, monitor: enabled } : p);
+  actOptimistic(() => api('PUT', `/api/units/${id}/monitor`, { enabled }));
 });
 
 $('#list').addEventListener('click', ev => {
@@ -195,8 +221,7 @@ $('#list').addEventListener('click', ev => {
   }
   if (a === 'up' || a === 'down') {
     groups = moveGroup(groups, name, a === 'up' ? -1 : 1);
-    render();  // 先に見た目を更新
-    return act(() => api('PUT', '/api/groups/order', { names: groups }));
+    return actOptimistic(() => api('PUT', '/api/groups/order', { names: groups }));
   }
   if (a === 'rename') {
     const to = prompt(`グループ「${name}」の新しい名前`, name);
@@ -251,13 +276,11 @@ $('#list').addEventListener('drop', ev => {
   dragId = null; drop = null; clearMarks();
   const res = d && dropMove(units, from, d);
   if (!res) return;
-  // 先に見た目を更新
   units = res.ids.map(id => units.find(p => p.id === id));
   for (const [id, group] of Object.entries(res.groups)) {
     const i = units.findIndex(p => p.id === id); units[i] = { ...units[i], group };
   }
-  render();
-  act(() => api('PUT', '/api/units/order', res));
+  actOptimistic(() => api('PUT', '/api/units/order', res));
 });
 $('#list').addEventListener('dragend', () => { dragId = null; drop = null; clearMarks(); });
 

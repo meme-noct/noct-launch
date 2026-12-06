@@ -43,6 +43,7 @@ Windows 専用のランチャー。常駐 CLI プログラムに加えて、仮�
 - Python(uv / pytest / ruff)、FastAPI、素の JS(ビルド不要)。Windows 11。
 - UI の JS は ES modules に分け、ブラウザがそのまま読み込む(バンドラーは使わない)。
   - DOM に触らないロジックは `static/ui.js` に集め、Node 組み込みのテストランナー(`node --test`)でテストする。
+  - 一覧は HTML の文字列を組み立て(`ui.js`)、morphdom で更新前の DOM との差分だけを反映する。2秒ごとのポーリングで要素を作り直すと、開発者ツールの Elements の展開・フォーカス・テキスト選択が毎回リセットされるため。morphdom は `static/morphdom.js` に同梱する(ビルドしないので npm の依存にはしない)。
   - npm の依存は持たない(`package.json` はテストのコマンドと Node のバージョンだけ)。
   - Node は開発時のテストにだけ使い、ランチャーの実行には要らない。
   - JS のテストは pytest と別のコマンドにして、pytest は Node なしで動くようにする。

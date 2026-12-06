@@ -59,8 +59,9 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
   - `opener.py`: サーバーの起動を待ってブラウザを開く(2つの入口で共用)。
   - `static/`: UI。素の JS の ES modules で、ビルド不要(`app.py` が `/static/*.js` として配る)。
     - `index.html`: マークアップと CSS。
-    - `main.js`: DOM の配線と描画。`/api/units` を2秒ごとにポーリングする。
+    - `main.js`: DOM の配線と描画。`/api/units` を2秒ごとにポーリングする。一覧は morphdom で差分だけを反映する(`innerHTML` 全部まるごと作り直さない)。
     - `ui.js`: DOM に触らないロジック(ボタンの可否、カードの HTML、テンプレートの展開など)。テストはここに寄せる。
+    - `morphdom.js`: 同梱した外部ライブラリ(MIT)。編集禁止、アップデート時はファイルごと差し替える
 - `core/`
   - `manager.py`: 中核。ユニット設定の保存・読み込み(`units.json`)、`runs.json` による再接続、CLI のプロセスの起動・停止と CPU・メモリの計測、種類(CLI / カスタム型)ごとの処理の振り分け。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中の CLI 型ユニットを2秒ごとに計測する。
   - `models.py`: ユニット設定の型(`Unit` / `UnitIn` / `Commands`)と ID の検証。
