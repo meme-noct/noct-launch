@@ -111,13 +111,13 @@ export function copyName(name) {
 export const DEFAULT_GROUP = 'Default';
 export const groupOf = p => p.group || DEFAULT_GROUP;
 
-// 一覧に出すグループと、それぞれの項目(programs の順)。groups はサーバーのグループの並び。
+// 一覧に出すグループと、それぞれの項目(units の順)。groups はサーバーのグループの並び。
 // 項目が使っているのに groups に無いグループ(取得の行き違い)は末尾に足す。
 // 空のグループ(Default を含む)も出す。ドラッグで項目を移す先として見出しが要るため
-export function groupView(programs, groups) {
+export function groupView(units, groups) {
   const names = [...groups];
-  for (const p of programs) if (!names.includes(groupOf(p))) names.push(groupOf(p));
-  return names.map(name => ({ name, items: programs.filter(p => groupOf(p) === name) }));
+  for (const p of units) if (!names.includes(groupOf(p))) names.push(groupOf(p));
+  return names.map(name => ({ name, items: units.filter(p => groupOf(p) === name) }));
 }
 
 // グループ1つ分(見出しと項目)。閉じているグループは項目を描かない
@@ -140,9 +140,9 @@ function groupHtml(g, i, n, collapsed) {
 }
 
 // 一覧全体。collapsed は閉じているグループの名前の Set
-export function listHtml(programs, groups = [DEFAULT_GROUP], collapsed = new Set()) {
-  const view = groupView(programs, groups);
-  const empty = programs.length ? '' : '<p style="color:var(--mu)">プログラムが未登録です。「＋ 追加」から登録してください。</p>';
+export function listHtml(units, groups = [DEFAULT_GROUP], collapsed = new Set()) {
+  const view = groupView(units, groups);
+  const empty = units.length ? '' : '<p style="color:var(--mu)">プログラムが未登録です。「＋ 追加」から登録してください。</p>';
   return empty + view.map((g, i) => groupHtml(g, i, view.length, collapsed)).join('');
 }
 
@@ -159,18 +159,18 @@ export function moveGroup(names, name, delta) {
 // ドラッグで落としたときの、新しい並び(ids)と所属が変わる項目(groups: id → グループ名)。
 // target は { id, after }(カードの前・後ろ)か { group }(グループの見出し・空のグループ = 末尾へ)。
 // 何も変わらなければ null
-export function dropMove(programs, from, target) {
-  const src = programs.find(p => p.id === from);
+export function dropMove(units, from, target) {
+  const src = units.find(p => p.id === from);
   if (!src) return null;
-  const ids = programs.map(p => p.id);
+  const ids = units.map(p => p.id);
   let group, out;
   if (target.group !== undefined) {
     group = target.group;
     out = ids.filter(i => i !== from);
-    const last = out.findLastIndex(i => groupOf(programs.find(p => p.id === i)) === group);
+    const last = out.findLastIndex(i => groupOf(units.find(p => p.id === i)) === group);
     out.splice(last < 0 ? out.length : last + 1, 0, from);
   } else {
-    const to = programs.find(p => p.id === target.id);
+    const to = units.find(p => p.id === target.id);
     if (!to || to.id === from) return null;
     group = groupOf(to);
     out = moveId(ids, from, to.id, target.after);

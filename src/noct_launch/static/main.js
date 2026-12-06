@@ -5,7 +5,7 @@ import {
 } from './ui.js';
 
 const $ = s => document.querySelector(s);
-let programs = [], groups = [DEFAULT_GROUP], editingId = null, logId = null;
+let units = [], groups = [DEFAULT_GROUP], editingId = null, logId = null;
 
 // 閉じているグループの名前。localStorageに保存し、ファイルには入れない
 const COLLAPSED_KEY = 'noct-launch:collapsed-groups';
@@ -25,12 +25,12 @@ async function api(method, url, body) {
 }
 
 function render() {
-  $('#list').innerHTML = listHtml(programs, groups, collapsed);
+  $('#list').innerHTML = listHtml(units, groups, collapsed);
 }
 
 async function refresh() {
   try {
-    [programs, groups] = await Promise.all([api('GET', '/api/programs'), api('GET', '/api/groups')]);
+    [units, groups] = await Promise.all([api('GET', '/api/units'), api('GET', '/api/groups')]);
     $('#err').textContent = '';
     if (!dragId) render();  // ドラッグ中に DOM を作り直すとドラッグが中断されるので止める
   }
@@ -47,7 +47,7 @@ async function act(fn) {
 
 let logText = null;
 async function loadLog() {
-  const el = $('#logbody'), text = await api('GET', `/api/programs/${logId}/log`) || '(ログなし)';
+  const el = $('#logbody'), text = await api('GET', `/api/units/${logId}/log`) || '(ログなし)';
   // 変化がないときは DOM を触らない(テキスト選択・リンクのクリックが2秒ごとに壊れるため)
   if (text === logText) return;
   logText = text;
@@ -127,7 +127,7 @@ $('#edit-cancel').onclick = () => $('#edit').close('cancel');
 $('#log-close').onclick = () => { logId = null; $('#log').close(); };
 // ID の変更の確認。変更してよければ true。実行中(と分かる)なら止めてもらう
 function confirmRename(oldId, newId) {
-  const { blocked, unsure } = renameCheck(programs.find(x => x.id === oldId));
+  const { blocked, unsure } = renameCheck(units.find(x => x.id === oldId));
   if (blocked) {
     $('#edit-err').textContent = '実行中は ID を変更できません。停止してから、もう一度保存してください';
     return false;
@@ -148,7 +148,7 @@ $('#form').addEventListener('submit', async ev => {
   $('#edit-err').textContent = '';
   if (editingId && body.id !== editingId && !confirmRename(editingId, body.id)) return;
   try {
-    await (editingId ? api('PUT', `/api/programs/${editingId}`, body) : api('POST', '/api/programs', body));
+    await (editingId ? api('PUT', `/api/units/${editingId}`, body) : api('POST', '/api/units', body));
     $('#edit').close('ok');
   } catch (e) { $('#edit-err').textContent = e.message; }
   refresh();
@@ -157,25 +157,25 @@ $('#form').addEventListener('submit', async ev => {
 // 統計のモニタのチェックボックス(カスタム型)
 $('#list').addEventListener('change', ev => {
   const box = ev.target.closest('input[data-a="monitor"]'); if (!box) return;
-  act(() => api('PUT', `/api/programs/${box.closest('.card').dataset.id}/monitor`, { enabled: box.checked }));
+  act(() => api('PUT', `/api/units/${box.closest('.card').dataset.id}/monitor`, { enabled: box.checked }));
 });
 
 $('#list').addEventListener('click', ev => {
   const b = ev.target.closest('button[data-a]'); if (!b) return;
-  const id = b.closest('.card').dataset.id, a = b.dataset.a, p = programs.find(x => x.id === id);
+  const id = b.closest('.card').dataset.id, a = b.dataset.a, p = units.find(x => x.id === id);
   if (a === 'edit') return openEdit(p);
   if (a === 'copy') return openEdit(p, true);
   if (a === 'log') { logId = id; logText = null; $('#log-title').textContent = p.name; $('#log').showModal(); return loadLog(); }
   if (a === 'del') {
     const note = p.kind === 'custom' ? '登録だけを消し、仮想環境は停止しません' : '実行中なら停止します';
     if (!confirm(`「${p.name}」を削除しますか?(${note})`)) return;
-    return act(() => api('DELETE', `/api/programs/${id}`));
+    return act(() => api('DELETE', `/api/units/${id}`));
   }
-  if (a.startsWith('open-')) return act(() => api('POST', `/api/programs/${id}/${a}`));
+  if (a.startsWith('open-')) return act(() => api('POST', `/api/units/${id}/${a}`));
   const label = { start: '起動', stop: '停止', restart: '再起動' }[a];
   if (label && $('#confirm-ops').checked && !confirm(`「${p.name}」を${label}しますか?`)) return;
   b.disabled = true;
-  act(() => api('POST', `/api/programs/${id}/${a}`));
+  act(() => api('POST', `/api/units/${id}/${a}`));
 });
 
 // ---- グループ(見出しのボタンと「＋ グループ」) ----
@@ -249,15 +249,15 @@ $('#list').addEventListener('drop', ev => {
   ev.preventDefault();
   const d = drop, from = dragId;
   dragId = null; drop = null; clearMarks();
-  const res = d && dropMove(programs, from, d);
+  const res = d && dropMove(units, from, d);
   if (!res) return;
   // 先に見た目を更新
-  programs = res.ids.map(id => programs.find(p => p.id === id));
+  units = res.ids.map(id => units.find(p => p.id === id));
   for (const [id, group] of Object.entries(res.groups)) {
-    const i = programs.findIndex(p => p.id === id); programs[i] = { ...programs[i], group };
+    const i = units.findIndex(p => p.id === id); units[i] = { ...units[i], group };
   }
   render();
-  act(() => api('PUT', '/api/programs/order', res));
+  act(() => api('PUT', '/api/units/order', res));
 });
 $('#list').addEventListener('dragend', () => { dragId = null; drop = null; clearMarks(); });
 

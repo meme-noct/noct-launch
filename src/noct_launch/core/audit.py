@@ -117,13 +117,13 @@ class OperationLog(AuditLog):
     def record(
         self,
         action: str,
-        pid: str,
+        unit_id: str,
         result: str,
         detail: object = "",
         client: str = "",
     ) -> None:
         """1行追記する。result は "ok" か "error"。client は describe_client の結果。"""
-        line = f"{action} {_one_line(pid)} {result}"
+        line = f"{action} {_one_line(unit_id)} {result}"
         if detail:
             line += f" {_one_line(detail)}"
         if client:

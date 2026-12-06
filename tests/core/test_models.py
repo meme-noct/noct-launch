@@ -3,11 +3,11 @@
 import json
 
 import pytest
-from helpers import SLEEPER, custom_prog, prog
+from helpers import SLEEPER, custom_unit, unit
 from pydantic import ValidationError
 
 from noct_launch.core.manager import Manager
-from noct_launch.core.models import Commands, ProgramIn
+from noct_launch.core.models import Commands, UnitIn
 
 
 @pytest.mark.parametrize(
@@ -15,7 +15,7 @@ from noct_launch.core.models import Commands, ProgramIn
 )
 def test_valid_ids(good):
     """ログのファイル名として問題のない id は、通常どおり登録できること。"""
-    assert prog(SLEEPER, id=good).id == good
+    assert unit(SLEEPER, id=good).id == good
 
 
 @pytest.mark.parametrize(
@@ -37,14 +37,14 @@ def test_valid_ids(good):
         "com1",
         "lpt9",
         "com0",
-        # PUT /api/programs/order(並べ替え)と重なり、編集できなくなる
+        # PUT /api/units/order(並べ替え)と重なり、編集できなくなる
         "order",
     ],
 )
 def test_invalid_ids_rejected(bad):
     """ログのファイル名や API のパスにしたときに壊れる id を、登録時に弾くこと。"""
     with pytest.raises(ValidationError):
-        prog(SLEEPER, id=bad)
+        unit(SLEEPER, id=bad)
 
 
 @pytest.mark.parametrize(
@@ -62,14 +62,14 @@ def test_required_commands(body):
     何もできない項目として保存させないこと。
     """
     with pytest.raises(ValidationError):
-        ProgramIn(id="a", **body)  # id があっても、コマンドがないことで弾かれる
+        UnitIn(id="a", **body)  # id があっても、コマンドがないことで弾かれる
 
 
 def test_any_single_command_is_enough(mgr):
     """監視だけ・ssh を開くだけの項目のように、コマンドが1つだけの項目も登録できること。"""
     for key in ("start", "stats", "terminal", "status", "log"):
         assert mgr.create(
-            ProgramIn(id=key, name=key, kind="custom", commands=Commands(**{key: "x"}))
+            UnitIn(id=key, name=key, kind="custom", commands=Commands(**{key: "x"}))
         ).commands
 
 
@@ -77,8 +77,8 @@ def test_group_defaults_and_is_trimmed():
     """グループを指定しない項目は Default に入り、前後の空白は除いて保存すること。
     空白の有無だけが違う名前のグループが別々にできるのを防ぐ。
     """
-    assert prog(SLEEPER).group == "Default"
-    assert prog(SLEEPER, group="  開発 ").group == "開発"
+    assert unit(SLEEPER).group == "Default"
+    assert unit(SLEEPER, group="  開発 ").group == "開発"
 
 
 @pytest.mark.parametrize("bad", ["", "   ", "a\nb", "a\tb", "x" * 65, None, 1])
@@ -87,7 +87,7 @@ def test_invalid_group_rejected(bad):
     黙って Default に入れずにエラーにすること(利用者が気づかないまま別のグループに入らない)。
     """
     with pytest.raises(ValidationError):
-        prog(SLEEPER, group=bad)
+        unit(SLEEPER, group=bad)
 
 
 def test_programs_json_format(tmp_path, env):
@@ -99,7 +99,7 @@ def test_programs_json_format(tmp_path, env):
     )
     m = Manager(tmp_path)
     assert m.get("old").kind == "cli"
-    m.create(custom_prog(env[1]))
+    m.create(custom_unit(env[1]))
     saved = json.loads((tmp_path / "programs.json").read_text(encoding="utf-8"))
     assert saved[0]["kind"] == "cli" and "commands" not in saved[0]
     assert saved[1]["kind"] == "custom" and "command" not in saved[1]

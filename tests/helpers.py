@@ -4,7 +4,7 @@ import itertools
 import sys
 import time
 
-from noct_launch.core.models import Commands, ProgramIn
+from noct_launch.core.models import Commands, UnitIn
 
 # ---- CLI のプログラムとして使うコマンド ----------------------------------
 
@@ -44,9 +44,9 @@ def new_id() -> str:
     return f"t{next(_ids)}"
 
 
-def prog(command: str, **kw) -> ProgramIn:
+def unit(command: str, **kw) -> UnitIn:
     kw.setdefault("id", new_id())
-    return ProgramIn(name=kw.pop("name", "t"), command=command, **kw)
+    return UnitIn(name=kw.pop("name", "t"), command=command, **kw)
 
 
 def wait_until(pred, timeout: float = 10.0, interval: float = 0.1):
@@ -66,8 +66,8 @@ def pyc(code: str) -> str:
     return f'{PY} -c "{code}"'
 
 
-def custom_prog(cmds: dict, id: str | None = None, **kw) -> ProgramIn:
-    return ProgramIn(
+def custom_unit(cmds: dict, id: str | None = None, **kw) -> UnitIn:
+    return UnitIn(
         id=id or new_id(),
         name="vm",
         kind="custom",
@@ -75,21 +75,21 @@ def custom_prog(cmds: dict, id: str | None = None, **kw) -> ProgramIn:
     )
 
 
-def wait_not_busy(mgr, pid, timeout: float = 10.0):
+def wait_not_busy(mgr, unit_id, timeout: float = 10.0):
     """操作のコマンドが終わる(busy でなくなる)まで待ち、その時点の状態を返す。
 
     wait_idle と違い、「起動中」「停止中」の待ちは待たない。
     """
     return wait_until(
-        lambda: (s := mgr.status(pid))["busy"] is False and s, timeout=timeout
+        lambda: (s := mgr.status(unit_id))["busy"] is False and s, timeout=timeout
     )
 
 
-def wait_idle(mgr, pid):
+def wait_idle(mgr, unit_id):
     """操作が終わり、「起動中」「停止中」の待ちも終わるまで待つ。"""
     return wait_until(
         lambda: (
-            (s := mgr.status(pid))["state"]
+            (s := mgr.status(unit_id))["state"]
             not in ("starting", "stopping", "restarting")
             and s
         )

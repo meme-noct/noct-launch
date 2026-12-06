@@ -51,17 +51,17 @@ class LogStore:
         self.dir = log_dir
         self.dir.mkdir(parents=True, exist_ok=True)
 
-    def path(self, pid: str, stamp: str | None = None) -> Path:
+    def path(self, unit_id: str, stamp: str | None = None) -> Path:
         """ログファイルのパス。起動ごとに logs/<id>.<YYYY-MM-DD_HHMMSS>.log を作る。
 
         子がランチャーを介さずファイルへ直接書く(ランチャーが終了しても書き続け
         られるように)ため、実行中にファイルを切り替えることはできない。
         """
-        return self.dir / f"{pid}.{stamp or time.strftime('%Y-%m-%d_%H%M%S')}.log"
+        return self.dir / f"{unit_id}.{stamp or time.strftime('%Y-%m-%d_%H%M%S')}.log"
 
     @contextmanager
     def open_run(
-        self, pid: str, name: str, command: str, when: float | None = None
+        self, unit_id: str, name: str, command: str, when: float | None = None
     ) -> Iterator[BinaryIO]:
         """新しいログファイルを開き、見出し行(操作名・日時・コマンド)を書いて渡す。
 
@@ -69,19 +69,19 @@ class LogStore:
         渡したファイルは、子の stdout / stderr にそのまま渡せる。
         """
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(when))
-        with open(self.path(pid), "ab") as log:
+        with open(self.path(unit_id), "ab") as log:
             log.write(b"\n")
             write_marker(log, f"{name} {stamp}: {command}")
             yield log
 
-    def files(self, pid: str) -> list[Path]:
+    def files(self, unit_id: str) -> list[Path]:
         """古い順のログファイル一覧。日付なしの旧形式(<id>.log)は最も古い扱い。
 
         旧形式の日付別(<id>.YYYY-MM-DD.log)と起動ごと(<id>.YYYY-MM-DD_HHMMSS.log)は
         名前順がそのまま時系列になる(同じ日なら '.' < '_' で日付別が先)。
         """
-        files = sorted(self.dir.glob(f"{pid}.????-??-??*.log"))
-        legacy = self.dir / f"{pid}.log"
+        files = sorted(self.dir.glob(f"{unit_id}.????-??-??*.log"))
+        legacy = self.dir / f"{unit_id}.log"
         return ([legacy] if legacy.exists() else []) + files
 
     def purge(self) -> None:
@@ -122,11 +122,11 @@ class LogStore:
                 "実行中の場合は、停止してから、もう一度保存してください"
             ) from e
 
-    def read_tail(self, pid: str, max_bytes: int) -> str:
+    def read_tail(self, unit_id: str, max_bytes: int) -> str:
         """最新のファイルから遡って、max_bytes に達するまで連結した末尾を返す。"""
         data = b""
         cut = False
-        for path in reversed(self.files(pid)):
+        for path in reversed(self.files(unit_id)):
             remaining = max_bytes - len(data)
             try:
                 with open(path, "rb") as f:

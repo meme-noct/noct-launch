@@ -18,7 +18,7 @@ from pydantic import BaseModel, field_validator
 
 from .core.audit import DeniedLog, OperationLog, describe_client
 from .core.manager import Manager
-from .core.models import ProgramIn, check_group
+from .core.models import UnitIn, check_group
 from .custom.templates import load_templates
 
 STATIC = Path(__file__).parent / "static"
@@ -201,13 +201,13 @@ async def _require_token(request: Request, call_next):
     return HTMLResponse(UNAUTHORIZED_HTML, status_code=401)
 
 
-def _view(pid: str) -> dict:
-    p = manager.get(pid)
-    return {**p.model_dump(), **manager.status(pid)}
+def _view(unit_id: str) -> dict:
+    p = manager.get(unit_id)
+    return {**p.model_dump(), **manager.status(unit_id)}
 
 
 @contextmanager
-def _http_errors(not_found: str = "unknown program"):
+def _http_errors(not_found: str = "unknown unit"):
     """Manager の例外を HTTP のエラーにする。未知の id は 404、操作できない状態は 409。"""
     try:
         yield
@@ -217,7 +217,7 @@ def _http_errors(not_found: str = "unknown program"):
         raise HTTPException(409, str(e))
 
 
-def _audited(request: Request, action: str, pid: str, fn, detail: str = ""):
+def _audited(request: Request, action: str, unit_id: str, fn, detail: str = ""):
     """fn() を実行し、成功・失敗を操作の記録(operations.log)に残す。
 
     接続元は request から取る。失敗した場合は、例外をそのまま投げ直す。
@@ -226,7 +226,7 @@ def _audited(request: Request, action: str, pid: str, fn, detail: str = ""):
     def record(result: str, info: object) -> None:
         if audit:
             client = describe_client(*_client(request))
-            audit.record(action, pid, result, info, client)
+            audit.record(action, unit_id, result, info, client)
 
     try:
         result = fn()
@@ -237,23 +237,23 @@ def _audited(request: Request, action: str, pid: str, fn, detail: str = ""):
     return result
 
 
-def _guard(fn, pid: str):
+def _guard(fn, unit_id: str):
     """起動・停止などの操作を実行して、操作後の項目を返す。"""
     with _http_errors():
         try:
-            fn(pid)
+            fn(unit_id)
         except OSError as e:
             raise HTTPException(400, f"failed to launch: {e}")
-    return _view(pid)
+    return _view(unit_id)
 
 
-def _audited_guard(request: Request, action: str, fn, pid: str):
+def _audited_guard(request: Request, action: str, fn, unit_id: str):
     """_guard に操作の記録を付けたもの。
 
     カスタム型の起動・停止・再起動は裏で実行されるので、記録されるのは
     「受け付けたか」まで(結果はその項目のログに残る)。
     """
-    return _guard(lambda p: _audited(request, action, p, lambda: fn(p)), pid)
+    return _guard(lambda p: _audited(request, action, p, lambda: fn(p)), unit_id)
 
 
 @app.get("/")
@@ -283,13 +283,13 @@ def list_templates():
     return {"templates": templates, "warnings": warnings}
 
 
-@app.get("/api/programs")
-def list_programs():
+@app.get("/api/units")
+def list_units():
     return [_view(p.id) for p in manager.list()]
 
 
-@app.post("/api/programs", status_code=201)
-def create_program(body: ProgramIn, request: Request):
+@app.post("/api/units", status_code=201)
+def create_unit(body: UnitIn, request: Request):
     with _http_errors():  # id の重複は 409
         _audited(request, "create", body.id, lambda: manager.create(body), body.kind)
         return _view(body.id)
@@ -306,9 +306,9 @@ class OrderIn(BaseModel):
         return {i: check_group(g) for i, g in v.items()}
 
 
-# /api/programs/{pid} より前に定義すること(順序が逆だと "order" が pid として扱われる)
-@app.put("/api/programs/order")
-def reorder_programs(body: OrderIn):
+# /api/units/{unit_id} より前に定義すること(順序が逆だと "order" が unit_id として扱われる)
+@app.put("/api/units/order")
+def reorder_units(body: OrderIn):
     manager.reorder(body.ids, body.groups)
     return [_view(p.id) for p in manager.list()]
 
@@ -372,58 +372,60 @@ def delete_group(body: GroupIn):
     return manager.groups()
 
 
-@app.put("/api/programs/{pid}")
-def update_program(pid: str, body: ProgramIn, request: Request):
+@app.put("/api/units/{unit_id}")
+def update_unit(unit_id: str, body: UnitIn, request: Request):
     with _http_errors():
-        detail = f"-> {body.id}" if body.id != pid else ""
-        p = _audited(request, "update", pid, lambda: manager.update(pid, body), detail)
+        detail = f"-> {body.id}" if body.id != unit_id else ""
+        p = _audited(
+            request, "update", unit_id, lambda: manager.update(unit_id, body), detail
+        )
     return _view(p.id)  # id を変更した場合は新しい id
 
 
-@app.delete("/api/programs/{pid}", status_code=204)
-def delete_program(pid: str, request: Request):
+@app.delete("/api/units/{unit_id}", status_code=204)
+def delete_unit(unit_id: str, request: Request):
     with _http_errors():
-        _audited(request, "delete", pid, lambda: manager.delete(pid))
+        _audited(request, "delete", unit_id, lambda: manager.delete(unit_id))
 
 
-@app.post("/api/programs/{pid}/start")
-def start(pid: str, request: Request):
-    return _audited_guard(request, "start", manager.start, pid)
+@app.post("/api/units/{unit_id}/start")
+def start(unit_id: str, request: Request):
+    return _audited_guard(request, "start", manager.start, unit_id)
 
 
-@app.post("/api/programs/{pid}/stop")
-def stop(pid: str, request: Request):
-    return _audited_guard(request, "stop", manager.stop, pid)
+@app.post("/api/units/{unit_id}/stop")
+def stop(unit_id: str, request: Request):
+    return _audited_guard(request, "stop", manager.stop, unit_id)
 
 
-@app.post("/api/programs/{pid}/restart")
-def restart(pid: str, request: Request):
-    return _audited_guard(request, "restart", manager.restart, pid)
+@app.post("/api/units/{unit_id}/restart")
+def restart(unit_id: str, request: Request):
+    return _audited_guard(request, "restart", manager.restart, unit_id)
 
 
 class MonitorIn(BaseModel):
     enabled: bool
 
 
-@app.put("/api/programs/{pid}/monitor")
-def set_monitor(pid: str, body: MonitorIn):
+@app.put("/api/units/{unit_id}/monitor")
+def set_monitor(unit_id: str, body: MonitorIn):
     """統計のモニタ(カスタム型)の有効・無効を切り替える。"""
     with _http_errors():
-        manager.set_monitor(pid, body.enabled)
-    return _view(pid)
+        manager.set_monitor(unit_id, body.enabled)
+    return _view(unit_id)
 
 
-@app.post("/api/programs/{pid}/open-explorer")
-def open_explorer(pid: str):
-    return _guard(manager.open_explorer, pid)  # 記録しない(操作の記録の対象外)
+@app.post("/api/units/{unit_id}/open-explorer")
+def open_explorer(unit_id: str):
+    return _guard(manager.open_explorer, unit_id)  # 記録しない(操作の記録の対象外)
 
 
-@app.post("/api/programs/{pid}/open-terminal")
-def open_terminal(pid: str, request: Request):
-    return _audited_guard(request, "terminal", manager.open_terminal, pid)
+@app.post("/api/units/{unit_id}/open-terminal")
+def open_terminal(unit_id: str, request: Request):
+    return _audited_guard(request, "terminal", manager.open_terminal, unit_id)
 
 
-@app.get("/api/programs/{pid}/log", response_class=PlainTextResponse)
-def log(pid: str, max_bytes: int = 65536):
+@app.get("/api/units/{unit_id}/log", response_class=PlainTextResponse)
+def log(unit_id: str, max_bytes: int = 65536):
     with _http_errors():
-        return manager.read_log(pid, min(max_bytes, 1024 * 1024))
+        return manager.read_log(unit_id, min(max_bytes, 1024 * 1024))

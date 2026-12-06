@@ -26,7 +26,7 @@ from ..win.procutil import clean_env, default_cwd, kill_all, popen_command, tree
 from ..win.winproc import AttachedProcess
 from .files import read_user_text, write_json
 from .logs import LogStore, write_marker
-from .models import DEFAULT_GROUP, HISTORY_LEN, Program, ProgramIn, check_group
+from .models import DEFAULT_GROUP, HISTORY_LEN, Unit, UnitIn, check_group
 from .settings import ensure_settings_file, load_settings
 
 
@@ -65,7 +65,7 @@ class Run:
     # 再接続時の本人確認用(runs.json に保存する)。取得できなければ None で、保存しない
     create_time: float | None = None
     stopping: bool = False
-    # pid -> Process。CPU 使用率の計測に使い回す(_sample_one 参照)
+    # OS の PID -> Process。CPU 使用率の計測に使い回す(_sample_one 参照)
     ps_cache: dict[int, psutil.Process] = field(default_factory=dict)
     cpu: collections.deque = field(
         default_factory=lambda: collections.deque(maxlen=HISTORY_LEN)
@@ -87,7 +87,7 @@ class Manager:
         self.logs = LogStore(self.home / "logs")
         self.logs.purge()
         self._lock = threading.RLock()
-        self._programs: dict[str, Program] = {}
+        self._units: dict[str, Unit] = {}
         self._groups: list[str] = []
         self._runs: dict[str, Run] = {}
         self._stop_evt = threading.Event()
@@ -112,21 +112,21 @@ class Manager:
     def _load(self) -> None:
         if not self.config_file.exists():
             return
-        loaded: list[tuple[float, int, Program]] = []
+        loaded: list[tuple[float, int, Unit]] = []
         # 手で編集されうるので BOM 付きも読む
         for i, d in enumerate(json.loads(read_user_text(self.config_file))):
             # order が無い・数値でない・重複している・飛んでいる等でも落とさない。
             # 使える order で安定ソートし(同値や不正値はファイル上の位置順)、振り直す。
             key = _coerce_order(d.get("order"))
-            loaded.append((key, i, Program(**{**d, "order": 0})))
+            loaded.append((key, i, Unit(**{**d, "order": 0})))
         loaded.sort(key=lambda t: t[:2])
         for _, _, p in loaded:
-            self._programs[p.id] = p
+            self._units[p.id] = p
         self._renumber()
 
     def _renumber(self) -> None:
         """辞書の並びを正として order を 0..n-1 に振り直す。"""
-        for i, p in enumerate(self._programs.values()):
+        for i, p in enumerate(self._units.values()):
             p.order = i
 
     def _load_groups(self) -> None:
@@ -154,14 +154,14 @@ class Manager:
 
     def _sync_groups(self) -> None:
         """項目が使っているグループと Default を、グループの一覧の末尾に補う。"""
-        for g in [DEFAULT_GROUP, *(p.group for p in self._programs.values())]:
+        for g in [DEFAULT_GROUP, *(p.group for p in self._units.values())]:
             if g not in self._groups:
                 self._groups.append(g)
 
     def _save(self) -> None:
         self._renumber()
         self._sync_groups()
-        data = [p.dump() for p in self._programs.values()]
+        data = [p.dump() for p in self._units.values()]
         write_json(self.config_file, data)
         write_json(self.groups_file, self._groups)
 
@@ -181,8 +181,8 @@ class Manager:
         if not isinstance(data, dict):
             data = {}
         with self._lock:
-            for pid, rec in data.items():
-                if pid not in self._programs or self._programs[pid].kind != "cli":
+            for unit_id, rec in data.items():
+                if unit_id not in self._units or self._units[unit_id].kind != "cli":
                     continue
                 try:
                     run = self._reattach(
@@ -193,7 +193,7 @@ class Manager:
                 except (KeyError, TypeError, ValueError):
                     continue
                 if run:
-                    self._runs[pid] = run
+                    self._runs[unit_id] = run
             self._save_runs()  # 再接続できなかった記録を消す
 
     @staticmethod
@@ -219,73 +219,73 @@ class Manager:
     def _save_runs(self) -> None:
         with self._lock:
             data = {
-                pid: {
+                unit_id: {
                     "pid": r.proc.pid,
                     "create_time": r.create_time,
                     "started_at": r.started_at,
                 }
-                for pid, r in self._runs.items()
+                for unit_id, r in self._runs.items()
                 if r.create_time is not None and r.proc.poll() is None
             }
             write_json(self.runs_file, data)
 
-    def list(self) -> list[Program]:
+    def list(self) -> list[Unit]:
         with self._lock:
-            return list(self._programs.values())
+            return list(self._units.values())
 
-    def get(self, pid: str) -> Program:
+    def get(self, unit_id: str) -> Unit:
         with self._lock:
-            if pid not in self._programs:
-                raise KeyError(pid)
-            return self._programs[pid]
+            if unit_id not in self._units:
+                raise KeyError(unit_id)
+            return self._units[unit_id]
 
     def _check_unique(self, new_id: str, own: str | None = None) -> None:
         # 手で書かれた programs.json には大文字の id もありうるので、大文字小文字を
         # 無視して比べる(ログのファイル名が Windows では区別されないため)
-        for i in self._programs:
+        for i in self._units:
             if i != own and i.lower() == new_id.lower():
                 raise RuntimeError(f"ID「{new_id}」は既に使われています")
 
-    def create(self, body: ProgramIn) -> Program:
+    def create(self, body: UnitIn) -> Unit:
         with self._lock:
             self._check_unique(body.id)
-            p = Program(**body.model_dump())
-            self._programs[p.id] = p
+            p = Unit(**body.model_dump())
+            self._units[p.id] = p
             self._save()
             return p
 
-    def update(self, pid: str, body: ProgramIn) -> Program:
+    def update(self, unit_id: str, body: UnitIn) -> Unit:
         with self._lock:
-            old = self.get(pid)
-            renaming = body.id != pid
+            old = self.get(unit_id)
+            renaming = body.id != unit_id
             # 変更できるかを先に確かめる(種類の変更などを途中まで適用しないように)
             if renaming:
-                self._check_unique(body.id, own=pid)
-                self._check_renamable(pid)
+                self._check_unique(body.id, own=unit_id)
+                self._check_renamable(unit_id)
             if old.kind != body.kind:
-                self._check_kind_changeable(pid)
+                self._check_kind_changeable(unit_id)
             if renaming:
                 # 失敗したら(使用中など)元に戻して RuntimeError になる
-                self.logs.rename(pid, body.id)
+                self.logs.rename(unit_id, body.id)
             # ここから先は失敗しない
             if old.kind != body.kind:
                 # 種類ごとの実行時の状態は引き継がない
-                self._runs.pop(pid, None)
-                self.custom.forget(pid)
-            p = Program(order=old.order, **body.model_dump())
+                self._runs.pop(unit_id, None)
+                self.custom.forget(unit_id)
+            p = Unit(order=old.order, **body.model_dump())
             if renaming:
-                self._rekey(pid, p)
+                self._rekey(unit_id, p)
             else:
                 # 既存キーへの代入なので辞書上の位置は変わらない
-                self._programs[pid] = p
+                self._units[unit_id] = p
                 self._save()
             return p
 
-    def _rekey(self, old_id: str, p: Program) -> None:
+    def _rekey(self, old_id: str, p: Unit) -> None:
         """old_id の項目を、表示順を保ったまま p(新しい id)に付け替えて保存する。"""
-        self._programs = {
+        self._units = {
             (p.id if k == old_id else k): (p if k == old_id else v)
-            for k, v in self._programs.items()
+            for k, v in self._units.items()
         }
         # 停止済みの記録(終了コードの表示)やカスタム型の状態も引き継ぐ
         if old_id in self._runs:
@@ -294,20 +294,20 @@ class Manager:
         self._save()
         self._save_runs()
 
-    def _cli_running(self, pid: str) -> bool:
+    def _cli_running(self, unit_id: str) -> bool:
         """CLI の子プロセスが実行中か。"""
         with self._lock:
-            run = self._runs.get(pid)
+            run = self._runs.get(unit_id)
         return bool(run and run.proc.poll() is None)
 
-    def _check_kind_changeable(self, pid: str) -> None:
+    def _check_kind_changeable(self, unit_id: str) -> None:
         """種類を変えてよいか。実行中・操作中なら RuntimeError。"""
-        if self._cli_running(pid):
+        if self._cli_running(unit_id):
             raise RuntimeError("実行中は種類を変更できません。先に停止してください")
-        if self.custom.is_busy(pid):
+        if self.custom.is_busy(unit_id):
             raise RuntimeError("操作の実行中は種類を変更できません")
 
-    def _check_renamable(self, pid: str) -> None:
+    def _check_renamable(self, unit_id: str) -> None:
         """id を変えてよいか。実行中・操作中なら RuntimeError。
 
         CLI は実行中の子がログファイルを開いたまま書き続けるので、名前を変えられない。
@@ -315,11 +315,11 @@ class Manager:
         の場合は確かめられないので、UI 側で利用者に注意を出す)。
         """
         msg = "実行中は ID を変更できません。停止してから、もう一度保存してください"
-        if self.get(pid).kind == "cli":
-            if self._cli_running(pid):
+        if self.get(unit_id).kind == "cli":
+            if self._cli_running(unit_id):
                 raise RuntimeError(msg)
             return
-        st = self.custom.status(pid)
+        st = self.custom.status(unit_id)
         if st["busy"]:
             raise RuntimeError("操作の実行中は ID を変更できません")
         if st["state"] in ("running", "starting", "stopping", "restarting"):
@@ -334,12 +334,12 @@ class Manager:
         """
         groups = {i: check_group(g) for i, g in (groups or {}).items()}
         with self._lock:
-            first = [i for i in dict.fromkeys(ids) if i in self._programs]
-            rest = [i for i in self._programs if i not in first]
-            self._programs = {i: self._programs[i] for i in first + rest}
+            first = [i for i in dict.fromkeys(ids) if i in self._units]
+            rest = [i for i in self._units if i not in first]
+            self._units = {i: self._units[i] for i in first + rest}
             for i, g in groups.items():
-                if (p := self._programs.get(i)) and p.group != g:
-                    self._programs[i] = p.model_copy(update={"group": g})
+                if (p := self._units.get(i)) and p.group != g:
+                    self._units[i] = p.model_copy(update={"group": g})
             self._save()
 
     # ---- グループ -----------------------------------------------------
@@ -378,16 +378,16 @@ class Manager:
                 return
             self._check_group_free(new_name)
             self._groups[self._groups.index(name)] = new_name
-            for i, p in self._programs.items():
+            for i, p in self._units.items():
                 if p.group == name:
-                    self._programs[i] = p.model_copy(update={"group": new_name})
+                    self._units[i] = p.model_copy(update={"group": new_name})
             self._save()
 
     def delete_group(self, name: str) -> None:
         """空のグループを消す。Default と、項目が残っているグループは消せない。"""
         with self._lock:
             self._check_group_editable(name, "削除")
-            if any(p.group == name for p in self._programs.values()):
+            if any(p.group == name for p in self._units.values()):
                 raise RuntimeError(
                     f"グループ「{name}」には項目が残っています。"
                     "項目を別のグループへ移すか削除してから、もう一度削除してください"
@@ -404,25 +404,25 @@ class Manager:
             self._groups = first + [g for g in self._groups if g not in first]
             self._save()
 
-    def delete(self, pid: str) -> None:
+    def delete(self, unit_id: str) -> None:
         # CLI は止めてから消す(管理できないプロセスを残さない)。カスタム型は
         # 登録を消すだけで、仮想環境には触れない(ランチャーの終了時と同じ)
-        if self.get(pid).kind == "cli":
-            self.stop(pid)
+        if self.get(unit_id).kind == "cli":
+            self.stop(unit_id)
         with self._lock:
-            self._programs.pop(pid, None)
-            self._runs.pop(pid, None)
-            self.custom.forget(pid)
+            self._units.pop(unit_id, None)
+            self._runs.pop(unit_id, None)
+            self.custom.forget(unit_id)
             self._save()
             self._save_runs()
 
     # ---- lifecycle ----------------------------------------------------
-    def start(self, pid: str) -> None:
-        if self.get(pid).kind == "custom":
-            return self.custom.begin(pid, "start")
+    def start(self, unit_id: str) -> None:
+        if self.get(unit_id).kind == "custom":
+            return self.custom.begin(unit_id, "start")
         with self._lock:
-            prog = self.get(pid)
-            if self._cli_running(pid):
+            unit = self.get(unit_id)
+            if self._cli_running(unit_id):
                 raise RuntimeError("already running")
 
             # Python の子プロセスがすぐログを出すように PYTHONUNBUFFERED を注入する。
@@ -437,13 +437,13 @@ class Manager:
             started_at = time.time()
             # 子の出力はファイルへ直接書かせる。パイプで受けると、ランチャーが
             # 終了したときに子の書き込みが失敗し、子が落ちることがあるため
-            with self.logs.open_run(pid, "start", prog.command, started_at) as log:
-                proc = self._spawn(prog.command, prog.cwd, env, log)
+            with self.logs.open_run(unit_id, "start", unit.command, started_at) as log:
+                proc = self._spawn(unit.command, unit.cwd, env, log)
             try:
                 create_time = psutil.Process(proc.pid).create_time()
             except psutil.Error:  # 既に終了している。再接続の対象にしない
                 create_time = None
-            self._runs[pid] = Run(
+            self._runs[unit_id] = Run(
                 proc=proc, started_at=started_at, create_time=create_time
             )
             self._save_runs()
@@ -486,11 +486,11 @@ class Manager:
         )
         return proc
 
-    def stop(self, pid: str) -> None:
-        if self.get(pid).kind == "custom":
-            return self.custom.begin(pid, "stop")
+    def stop(self, unit_id: str) -> None:
+        if self.get(unit_id).kind == "custom":
+            return self.custom.begin(unit_id, "stop")
         with self._lock:
-            run = self._runs.get(pid)
+            run = self._runs.get(unit_id)
         if not run:
             return
         run.stopping = True
@@ -513,37 +513,37 @@ class Manager:
             pass
         self._save_runs()
 
-    def restart(self, pid: str) -> None:
-        if self.get(pid).kind == "custom":
-            return self.custom.begin(pid, "restart")
-        self.stop(pid)
-        self.start(pid)
+    def restart(self, unit_id: str) -> None:
+        if self.get(unit_id).kind == "custom":
+            return self.custom.begin(unit_id, "restart")
+        self.stop(unit_id)
+        self.start(unit_id)
 
     def stop_all(self) -> None:
         """CLI をすべて停止する。ランチャーの終了時には呼ばない(管理対象は動かし続ける)。"""
-        for pid in list(self._runs):
-            self.stop(pid)
+        for unit_id in list(self._runs):
+            self.stop(unit_id)
 
     def close(self) -> None:
         """ランチャーの終了処理。計測スレッドを止めるだけで、プログラムには触れない。"""
         self._stop_evt.set()
 
-    def set_monitor(self, pid: str, enabled: bool) -> None:
+    def set_monitor(self, unit_id: str, enabled: bool) -> None:
         """統計のモニタ(カスタム型)を手動で切り替える(画面のチェックボックス)。"""
-        if self.get(pid).kind != "custom":
+        if self.get(unit_id).kind != "custom":
             raise RuntimeError("カスタム型の項目だけに使えます")
-        self.custom.set_monitor(pid, enabled)
+        self.custom.set_monitor(unit_id, enabled)
 
     def custom_loop(self) -> None:
         """カスタム型の状態を定期的に取得する(スレッドで動かす)。"""
         self.custom.loop()
 
     # ---- status & sampling --------------------------------------------
-    def status(self, pid: str) -> dict:
-        if self.get(pid).kind == "custom":
-            return self.custom.status(pid)
+    def status(self, unit_id: str) -> dict:
+        if self.get(unit_id).kind == "custom":
+            return self.custom.status(unit_id)
         with self._lock:
-            run = self._runs.get(pid)
+            run = self._runs.get(unit_id)
         if not run:
             return {"state": "stopped"}
         code = run.proc.poll()
@@ -599,10 +599,10 @@ class Manager:
             for r in runs:
                 self._sample_one(r)
 
-    def _workdir(self, pid: str) -> str:
+    def _workdir(self, unit_id: str) -> str:
         """起動時と同じ作業フォルダ(cwd。空ならコマンドの親フォルダ)。無ければ RuntimeError。"""
-        prog = self.get(pid)
-        d = prog.cwd or default_cwd(prog.command)
+        unit = self.get(unit_id)
+        d = unit.cwd or default_cwd(unit.command)
         if not d:
             raise RuntimeError(
                 "作業フォルダを特定できません(作業フォルダが未設定で、"
@@ -612,10 +612,10 @@ class Manager:
             raise RuntimeError(f"作業フォルダが存在しません: {d}")
         return d
 
-    def open_explorer(self, pid: str) -> None:
-        if self.get(pid).kind == "custom":
+    def open_explorer(self, unit_id: str) -> None:
+        if self.get(unit_id).kind == "custom":
             raise RuntimeError("カスタム型の項目では、フォルダを開けません")
-        d = self._workdir(pid)
+        d = self._workdir(unit_id)
         before = foreground.snapshot(_EXPLORER_CLASSES)
         # Job Object には入れない(ランチャー終了後もウィンドウを残す)
         os.startfile(d)
@@ -624,11 +624,11 @@ class Manager:
             _EXPLORER_CLASSES, before, title=Path(d).name or None
         )
 
-    def open_terminal(self, pid: str) -> None:
-        prog = self.get(pid)
-        if prog.kind == "custom":
-            return self._open_custom_terminal(prog)
-        d = self._workdir(pid)
+    def open_terminal(self, unit_id: str) -> None:
+        unit = self.get(unit_id)
+        if unit.kind == "custom":
+            return self._open_custom_terminal(unit)
+        d = self._workdir(unit_id)
         before = foreground.snapshot(_TERMINAL_CLASSES)
         if shutil.which("wt"):
             subprocess.Popen(["wt", "-d", d], env=clean_env())
@@ -643,8 +643,8 @@ class Manager:
         foreground.front_new_window(_TERMINAL_CLASSES, before)
 
     @staticmethod
-    def _open_custom_terminal(prog: Program) -> None:
-        command = prog.commands.terminal if prog.commands else ""
+    def _open_custom_terminal(unit: Unit) -> None:
+        command = unit.commands.terminal if unit.commands else ""
         if not command:
             raise RuntimeError("ターミナルのコマンドが設定されていません")
         before = foreground.snapshot(_TERMINAL_CLASSES)
@@ -653,8 +653,8 @@ class Manager:
         popen_command(command, creationflags=subprocess.CREATE_NEW_CONSOLE)
         foreground.front_new_window(_TERMINAL_CLASSES, before)
 
-    def read_log(self, pid: str, max_bytes: int = 64 * 1024) -> str:
-        prog = self.get(pid)
-        if prog.kind == "custom" and prog.commands and prog.commands.log:
-            return self.custom.read_log(prog, max_bytes)
-        return self.logs.read_tail(pid, max_bytes)
+    def read_log(self, unit_id: str, max_bytes: int = 64 * 1024) -> str:
+        unit = self.get(unit_id)
+        if unit.kind == "custom" and unit.commands and unit.commands.log:
+            return self.custom.read_log(unit, max_bytes)
+        return self.logs.read_tail(unit_id, max_bytes)

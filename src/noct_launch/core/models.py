@@ -42,7 +42,7 @@ COMMAND_KEYS: tuple[str, ...] = tuple(Commands.model_fields)
 ID_MAX_LEN = 32
 _ID_RE = re.compile(rf"[a-z0-9_][a-z0-9_-]{{0,{ID_MAX_LEN - 1}}}")
 # 使えない id。Windows の予約デバイス名(拡張子を付けてもファイル名にできない)と、
-# API のパスと重なるもの(PUT /api/programs/order は並べ替え)。
+# API のパスと重なるもの(PUT /api/units/order は並べ替え)。
 # Unix 系の予約名("." と "..")は文字種で弾ける。先頭の "-" はコマンドの
 # オプションと紛らわしいので書式で禁止している
 _RESERVED_IDS = frozenset(
@@ -95,7 +95,7 @@ def coerce_group(v: object) -> str:
     return DEFAULT_GROUP
 
 
-class ProgramBase(BaseModel):
+class UnitBase(BaseModel):
     name: str = Field(min_length=1)
     # 所属するグループの名前。未設定の項目(この仕組みを入れる前の形式を含む)は Default
     group: str = DEFAULT_GROUP
@@ -123,7 +123,7 @@ class ProgramBase(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _check_kind(self) -> ProgramBase:
+    def _check_kind(self) -> UnitBase:
         # 種類に関係しない側は捨てる(保存時に混ざらないように)
         if self.kind == "cli":
             self.command = self.command.strip()
@@ -152,7 +152,7 @@ class ProgramBase(BaseModel):
         return d
 
 
-class ProgramIn(ProgramBase):
+class UnitIn(UnitBase):
     """UI・API からの登録・編集の内容。id は利用者が決める(必須)。"""
 
     id: str
@@ -171,8 +171,8 @@ class ProgramIn(ProgramBase):
         return check_group(v)
 
 
-class Program(ProgramBase):
+class Unit(UnitBase):
     # programs.json から読むときは書式を確かめない(手で書かれた id もそのまま使う)
     id: str
-    # 表示順(0 始まりの連番)。ProgramIn には含めない(編集で順序が変わらないように)
+    # 表示順(0 始まりの連番)。UnitIn には含めない(編集で順序が変わらないように)
     order: int = 0

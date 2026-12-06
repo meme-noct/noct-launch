@@ -7,7 +7,7 @@ import psutil
 import pytest
 from helpers import (
     STATS_OK,
-    custom_prog,
+    custom_unit,
     pyc,
     wait_idle,
     wait_not_busy,
@@ -23,7 +23,7 @@ def test_status_follows_exit_code(mgr, env):
     (docs/custom-commands.md の取り決め)。
     """
     flag, cmds = env
-    p = mgr.create(custom_prog(cmds))
+    p = mgr.create(custom_unit(cmds))
     mgr.custom.check_status(p.id)
     st = mgr.status(p.id)
     assert (st["state"], st["detail"], st["busy"], st["error"]) == (
@@ -40,7 +40,7 @@ def test_status_follows_exit_code(mgr, env):
 
 def test_status_before_first_check_is_unknown(mgr, env):
     """まだ一度も状態を取れていないのに、停止などと断定して表示しないこと。"""
-    p = mgr.create(custom_prog(env[1]))
+    p = mgr.create(custom_unit(env[1]))
     assert mgr.status(p.id)["state"] == "unknown"
 
 
@@ -53,7 +53,7 @@ def test_status_timeout_is_unknown_and_killed(mgr, tmp_path):
     hang = pyc(
         f"import os,time; open({pidfile},'w').write(str(os.getpid())); time.sleep(60)"
     )
-    p = mgr.create(custom_prog({"start": "x", "stop": "x", "status": hang}))
+    p = mgr.create(custom_unit({"start": "x", "stop": "x", "status": hang}))
     mgr.custom.check_status(p.id)
     assert mgr.status(p.id)["state"] == "unknown"
     child = int((tmp_path / "pid.txt").read_text())
@@ -62,7 +62,7 @@ def test_status_timeout_is_unknown_and_killed(mgr, tmp_path):
 
 def test_status_check_does_not_overlap(mgr, env):
     """前回の状態コマンドが終わる前に次を起動しないこと(遅いコマンドが溜まらないように)。"""
-    p = mgr.create(custom_prog(env[1]))
+    p = mgr.create(custom_unit(env[1]))
     st = mgr.custom.state(p.id)
     st.busy.add("status")  # 前回の実行がまだ終わっていない
     mgr.custom.check_status(p.id)
@@ -75,7 +75,7 @@ def test_start_runs_in_background(mgr, env):
     """
     flag, cmds = env
     slow = pyc(f"import time; time.sleep(1); open({str(flag)!r},'w').close()")
-    p = mgr.create(custom_prog(cmds, start=slow))
+    p = mgr.create(custom_unit(cmds, start=slow))
     t0 = time.monotonic()
     mgr.start(p.id)
     assert time.monotonic() - t0 < 0.5
@@ -96,7 +96,7 @@ def test_keeps_starting_until_status_is_running(mgr, env):
     """
     mgr.custom.settings = replace(mgr.custom.settings, transition_timeout=1.0)
     _, cmds = env
-    p = mgr.create(custom_prog(cmds, start=pyc("pass")))  # フラグを作らない
+    p = mgr.create(custom_unit(cmds, start=pyc("pass")))  # フラグを作らない
     mgr.start(p.id)
     assert wait_not_busy(mgr, p.id)["state"] == "starting"
     time.sleep(1.1)
@@ -106,7 +106,7 @@ def test_keeps_starting_until_status_is_running(mgr, env):
 def test_failed_operation_reports_error(mgr, env):
     """起動コマンドの失敗を、一覧で分かるように知らせること。"""
     _, cmds = env
-    p = mgr.create(custom_prog(cmds, start=pyc("import sys; sys.exit(3)")))
+    p = mgr.create(custom_unit(cmds, start=pyc("import sys; sys.exit(3)")))
     mgr.start(p.id)
     st = wait_idle(mgr, p.id)
     assert "終了コード 3" in st["error"]
@@ -117,7 +117,7 @@ def test_restart_without_command_stops_then_starts(mgr, env):
     """再起動コマンドが空なら、停止して止まったのを確かめてから起動すること。"""
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_prog(cmds))
+    p = mgr.create(custom_unit(cmds))
     mgr.restart(p.id)
     st = wait_idle(mgr, p.id)
     assert st["state"] == "running" and not st["error"]
@@ -129,7 +129,7 @@ def test_restart_command_is_used_when_set(mgr, env):
     """再起動コマンドを設定したときは、停止・起動ではなくそれを使うこと。"""
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_prog(cmds, restart=pyc("print('restarted')")))
+    p = mgr.create(custom_unit(cmds, restart=pyc("print('restarted')")))
     mgr.restart(p.id)
     wait_idle(mgr, p.id)
     log = mgr.read_log(p.id)
@@ -140,7 +140,7 @@ def test_delete_does_not_touch_environment(mgr, env, tmp_path):
     """カスタム型の登録を消しても、仮想環境を止めない(停止コマンドを実行しない)こと。"""
     _, cmds = env
     marker = repr(str(tmp_path / "stopped.txt"))
-    p = mgr.create(custom_prog(cmds, stop=pyc(f"open({marker},'w').close()")))
+    p = mgr.create(custom_unit(cmds, stop=pyc(f"open({marker},'w').close()")))
     mgr.delete(p.id)
     time.sleep(0.5)
     assert not (tmp_path / "stopped.txt").exists()
@@ -152,7 +152,7 @@ def test_stats_are_parsed_when_monitoring(mgr, env):
     """
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
     mgr.set_monitor(p.id, True)
     wait_until(lambda: mgr.status(p.id).get("cpu") is not None)
     st = mgr.status(p.id)
@@ -175,7 +175,7 @@ def test_monitor_is_off_by_default(mgr, env):
     """
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
     _fresh(mgr, p)
     mgr.custom.check_status(p.id)
     st = mgr.status(p.id)
@@ -188,7 +188,7 @@ def test_monitor_turns_on_when_running_at_startup(mgr, env):
     """
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
     mgr.custom.check_status(p.id)  # 登録直後 = 起動直後の時間内
     assert mgr.status(p.id)["monitor"] is True
     assert mgr.status(p.id)["cpu"] == 12.5
@@ -197,7 +197,7 @@ def test_monitor_turns_on_when_running_at_startup(mgr, env):
 def test_monitor_turns_on_after_start(mgr, env):
     """利用者が起動したあと、統計が取れ始めたら自動で表示し始めること。"""
     _, cmds = env
-    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
     _fresh(mgr, p)
     mgr.start(p.id)
     wait_idle(mgr, p.id)
@@ -213,7 +213,7 @@ def test_monitor_turns_off_after_continuous_failure(mgr, env):
     mgr.custom.settings = replace(mgr.custom.settings, transition_timeout=0.5)
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_prog(cmds, stats=pyc("import sys; sys.exit(1)")))
+    p = mgr.create(custom_unit(cmds, stats=pyc("import sys; sys.exit(1)")))
     _fresh(mgr, p, monitor=True)
     mgr.custom.check_status(p.id)
     assert mgr.status(p.id)["monitor"] is True  # まだ外さない
@@ -228,7 +228,7 @@ def test_monitor_turns_off_right_after_stop(mgr, env):
     """
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
     _fresh(mgr, p, monitor=True)
     mgr.stop(p.id)
     wait_idle(mgr, p.id)
@@ -240,7 +240,7 @@ def test_stopped_environment_does_not_count_as_stats(mgr, env):
     0 を返す)環境で、モニタが有効にならないこと。
     """
     _, cmds = env  # フラグなし = 停止
-    p = mgr.create(custom_prog(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
     _fresh(mgr, p, arm_until=time.monotonic() + 30)
     mgr.custom.check_status(p.id)
     assert mgr.status(p.id)["monitor"] is False
@@ -248,7 +248,7 @@ def test_stopped_environment_does_not_count_as_stats(mgr, env):
 
 def test_monitor_toggle_requires_stats_command(mgr, env):
     """統計コマンドのない項目のモニタを切り替える操作を、拒否すること。"""
-    p = mgr.create(custom_prog(env[1]))
+    p = mgr.create(custom_unit(env[1]))
     with pytest.raises(RuntimeError, match="統計コマンド"):
         mgr.set_monitor(p.id, True)
 
@@ -257,7 +257,7 @@ def test_log_command_output(mgr, env):
     """ログコマンドを設定したら、ログ画面にその出力(標準エラー出力も含む)を出すこと。"""
     _, cmds = env
     log = pyc("import sys; print('out line'); print('err line', file=sys.stderr)")
-    p = mgr.create(custom_prog(cmds, log=log))
+    p = mgr.create(custom_unit(cmds, log=log))
     text = mgr.read_log(p.id)
     assert "out line" in text and "err line" in text
 
@@ -273,12 +273,12 @@ def test_terminal_and_explorer(mgr, env, monkeypatch):
     monkeypatch.setattr(manager.foreground, "snapshot", lambda *a: set())
     monkeypatch.setattr(manager.foreground, "front_new_window", lambda *a, **kw: None)
     _, cmds = env
-    p = mgr.create(custom_prog(cmds, terminal="wt ssh user@vm"))
+    p = mgr.create(custom_unit(cmds, terminal="wt ssh user@vm"))
     mgr.open_terminal(p.id)
     assert calls[0][0][0] == "wt ssh user@vm"
     assert calls[0][1]["creationflags"] & manager.subprocess.CREATE_NEW_CONSOLE
 
-    q = mgr.create(custom_prog(cmds))
+    q = mgr.create(custom_unit(cmds))
     with pytest.raises(RuntimeError):
         mgr.open_terminal(q.id)
     with pytest.raises(RuntimeError):
@@ -290,7 +290,7 @@ def test_stop_command_is_optional(mgr, env):
     起動と状態の確認は通常どおり使えること。
     """
     flag, cmds = env
-    p = mgr.create(custom_prog(cmds, stop=""))
+    p = mgr.create(custom_unit(cmds, stop=""))
     assert mgr.get(p.id).commands.stop == ""
     mgr.start(p.id)
     assert wait_idle(mgr, p.id)["state"] == "running"
@@ -306,7 +306,7 @@ def test_stop_without_command_is_refused(mgr, env):
     """
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_prog(cmds, stop=""))
+    p = mgr.create(custom_unit(cmds, stop=""))
     with pytest.raises(RuntimeError, match="停止コマンド"):
         mgr.stop(p.id)
     assert not mgr.status(p.id)["busy"] and not mgr.status(p.id)["error"]
@@ -319,13 +319,13 @@ def test_restart_needs_restart_or_stop_command(mgr, env):
     """
     flag, cmds = env
     flag.touch()
-    neither = mgr.create(custom_prog(cmds, stop=""))
+    neither = mgr.create(custom_unit(cmds, stop=""))
     with pytest.raises(RuntimeError, match="再起動"):
         mgr.restart(neither.id)
 
     # 停止コマンドがなくても、再起動コマンドがあれば再起動できる
     only_restart = mgr.create(
-        custom_prog(cmds, stop="", restart=pyc("print('restarted')"))
+        custom_unit(cmds, stop="", restart=pyc("print('restarted')"))
     )
     mgr.restart(only_restart.id)
     wait_idle(mgr, only_restart.id)
@@ -337,7 +337,7 @@ def test_start_without_command_is_refused(mgr, env):
     理由の分かるエラーになること(手動で起動する運用)。
     """
     _, cmds = env
-    p = mgr.create(custom_prog(cmds, start=""))
+    p = mgr.create(custom_unit(cmds, start=""))
     with pytest.raises(RuntimeError, match="起動コマンド"):
         mgr.start(p.id)
 
@@ -357,7 +357,7 @@ def test_restart_availability(mgr, start, stop, restart, ok):
     (片方だけでは「停止 → 起動」を組めない)。
     """
     cmds = {"start": start, "stop": stop, "restart": restart, "terminal": "t"}
-    p = mgr.create(custom_prog(cmds, id="r"))
+    p = mgr.create(custom_unit(cmds, id="r"))
     if ok:
         mgr.restart(p.id)
         wait_idle(mgr, p.id)
@@ -373,7 +373,7 @@ def test_no_status_command_hides_badge_state(mgr, env):
     """
     flag, cmds = env
     slow = pyc(f"import time; time.sleep(0.5); open({str(flag)!r},'w').close()")
-    p = mgr.create(custom_prog(cmds, status="", start=slow))
+    p = mgr.create(custom_unit(cmds, status="", start=slow))
     assert mgr.status(p.id)["state"] == "none"
     mgr.start(p.id)
     assert mgr.status(p.id)["state"] == "starting"
@@ -387,7 +387,7 @@ def test_restart_without_status_skips_stop_confirmation(mgr, env):
     """
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_prog(cmds, status=""))
+    p = mgr.create(custom_unit(cmds, status=""))
     mgr.restart(p.id)
     st = wait_idle(mgr, p.id)
     assert not st["error"] and flag.exists()
@@ -399,7 +399,7 @@ def test_monitor_without_status_is_manual(mgr, env):
     """状態コマンドがなく統計コマンドだけの項目(監視だけの用途)でも、
     手でチェックを入れれば統計が表示されること。
     """
-    p = mgr.create(custom_prog({"stats": pyc(STATS_OK)}, id="m"))
+    p = mgr.create(custom_unit({"stats": pyc(STATS_OK)}, id="m"))
     assert mgr.status(p.id)["state"] == "none"
     mgr.set_monitor(p.id, True)
     st = wait_until(lambda: (s := mgr.status(p.id)).get("cpu") is not None and s)
@@ -411,14 +411,14 @@ def test_rename_custom_rejected_while_running(mgr, env):
     停止していれば変更でき、状態や操作の記録も引き継がれること。
     """
     _, cmds = env
-    p = mgr.create(custom_prog(cmds, id="vm"))
+    p = mgr.create(custom_unit(cmds, id="vm"))
     mgr.start(p.id)
     assert wait_idle(mgr, p.id)["state"] == "running"
     with pytest.raises(RuntimeError, match="停止してから"):
-        mgr.update("vm", custom_prog(cmds, id="vm2"))
+        mgr.update("vm", custom_unit(cmds, id="vm2"))
     mgr.stop(p.id)
     assert wait_idle(mgr, p.id)["state"] == "stopped"
-    mgr.update("vm", custom_prog(cmds, id="vm2"))
+    mgr.update("vm", custom_unit(cmds, id="vm2"))
     assert mgr.status("vm2")["state"] == "stopped"
     assert "===== start" in mgr.read_log("vm2")
 
@@ -428,9 +428,9 @@ def test_rename_custom_allowed_when_state_unknown(mgr, env):
     変更できること(注意は UI で出す。止められないと何も編集できなくなるため)。
     """
     _, cmds = env
-    p = mgr.create(custom_prog(cmds, id="ns", status=""))
+    p = mgr.create(custom_unit(cmds, id="ns", status=""))
     assert mgr.status(p.id)["state"] == "none"
-    assert mgr.update("ns", custom_prog(cmds, id="ns2", status="")).id == "ns2"
+    assert mgr.update("ns", custom_unit(cmds, id="ns2", status="")).id == "ns2"
 
 
 def test_op_timeout_kills_hung_operation(tmp_path):
@@ -442,7 +442,7 @@ def test_op_timeout_kills_hung_operation(tmp_path):
     )
     m = Manager(tmp_path)
     hang, ok = pyc("import time; time.sleep(60)"), pyc("pass")
-    p = m.create(custom_prog({"start": hang, "stop": ok, "status": ok}, id="vm"))
+    p = m.create(custom_unit({"start": hang, "stop": ok, "status": ok}, id="vm"))
     m.start(p.id)
     st = wait_not_busy(m, p.id)
     assert "タイムアウト" in st["error"]

@@ -46,7 +46,7 @@ def test_describe_client_unknown():
     assert "pid=?" in describe_client("127.0.0.1", 1, None)
 
 
-def _denied(log, reason="no-token", ua="ua", path="/api/programs", host="h"):
+def _denied(log, reason="no-token", ua="ua", path="/api/units", host="h"):
     log.record(reason, "GET", path, "127.0.0.1", 1, ua, {"host": host})
 
 

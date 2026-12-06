@@ -4,7 +4,7 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
 
 ## 用語
 
-文書・コード・UI では次の言葉を使う。詳細は `docs/glossary.md`。コード上の名前(`unit` / `units.json` / `unit_id` / `metrics` など)は移行中で、現在のコードはまだ `Program` / `programs.json` / `pid`(ユニットの ID)/ `stats` を使っている。
+文書・コード・UI では次の言葉を使う。詳細は `docs/glossary.md`。データファイル名と、カスタム型のコマンドのキーは移行中で、現在のコードはまだ `programs.json` / `stats` を使っている(`units.json` / `metrics` に変える予定)。
 
 | 書く言葉 | 意味 | 書かない言葉 |
 |---|---|---|
@@ -59,11 +59,11 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
   - `opener.py`: サーバーの起動を待ってブラウザを開く(2つの入口で共用)。
   - `static/`: UI。素の JS の ES modules で、ビルド不要(`app.py` が `/static/*.js` として配る)。
     - `index.html`: マークアップと CSS。
-    - `main.js`: DOM の配線と描画。`/api/programs` を2秒ごとにポーリングする。
+    - `main.js`: DOM の配線と描画。`/api/units` を2秒ごとにポーリングする。
     - `ui.js`: DOM に触らないロジック(ボタンの可否、カードの HTML、テンプレートの展開など)。テストはここに寄せる。
 - `core/`
   - `manager.py`: 中核。項目の保存・読み込み(`programs.json`)、`runs.json` による再接続、CLI のプロセスの起動・停止と CPU・メモリの計測、種類(CLI / カスタム型)ごとの処理の振り分け。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中のプログラムを2秒ごとに計測する。
-  - `models.py`: 項目の定義(`Program` / `ProgramIn` / `Commands`)と ID の検証。
+  - `models.py`: ユニット設定の型(`Unit` / `UnitIn` / `Commands`)と ID の検証。
   - `logs.py`: ログファイル(`logs/`)の置き場所・一覧・掃除・改名・末尾の読み出し、見出し行(`=====`)の書き込みと、表示用のデコード(UTF-8 / OEM コードページの混在、ANSI の除去)。
   - `settings.py`: `settings.toml` の読み込みと雛形の生成(形式は公開仕様として `docs/settings.md`)。
   - `audit.py`: 利用者の操作の記録(`operations.log`)と、弾いたアクセスの記録(`denied.log`)。どちらもローテーションあり。`app.py` から使う。

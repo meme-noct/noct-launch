@@ -15,15 +15,15 @@ from helpers import (
     PY,
     SLEEPER,
     TREE,
-    custom_prog,
-    prog,
+    custom_unit,
     pyc,
+    unit,
     wait_until,
 )
 
 from noct_launch.core import manager
 from noct_launch.core.manager import Manager
-from noct_launch.core.models import ProgramIn
+from noct_launch.core.models import UnitIn
 
 # ---- 保存と並び順 ------------------------------------------------------------
 
@@ -33,8 +33,8 @@ def test_crud_persists(tmp_path):
     ランチャーを起動し直しても反映されていること。
     """
     m = Manager(tmp_path)
-    p = m.create(prog(SLEEPER, name="a"))
-    m.update(p.id, prog(SLEEPER, name="b", id=p.id))
+    p = m.create(unit(SLEEPER, name="a"))
+    m.update(p.id, unit(SLEEPER, name="b", id=p.id))
     assert [x.name for x in Manager(tmp_path).list()] == ["b"]
 
     m.delete(p.id)
@@ -47,11 +47,11 @@ def _names(home) -> list[str]:
     return [p.name for p in Manager(home).list()]
 
 
-def test_new_programs_get_sequential_order(tmp_path):
+def test_new_units_get_sequential_order(tmp_path):
     """表示順が常に 0 始まりの連番に保たれ、削除で欠番が残らないこと。"""
     m = Manager(tmp_path)
     for n in "abc":
-        m.create(prog(SLEEPER, name=n))
+        m.create(unit(SLEEPER, name=n))
     assert [p.order for p in m.list()] == [0, 1, 2]
     m.delete(m.list()[0].id)  # 欠番ができても詰め直される
     assert [(p.name, p.order) for p in m.list()] == [("b", 0), ("c", 1)]
@@ -60,8 +60,8 @@ def test_new_programs_get_sequential_order(tmp_path):
 def test_update_keeps_position(tmp_path):
     """編集しただけでアプリが一覧の別の位置へ移動しないこと。"""
     m = Manager(tmp_path)
-    a, b = m.create(prog(SLEEPER, name="a")), m.create(prog(SLEEPER, name="b"))
-    m.update(a.id, prog(SLEEPER, name="a2", id=a.id))
+    a, b = m.create(unit(SLEEPER, name="a")), m.create(unit(SLEEPER, name="b"))
+    m.update(a.id, unit(SLEEPER, name="a2", id=a.id))
     assert _names(tmp_path) == ["a2", "b"]
     assert m.get(a.id).order == 0 and m.get(b.id).order == 1
 
@@ -69,7 +69,7 @@ def test_update_keeps_position(tmp_path):
 def test_reorder_persists(tmp_path):
     """並び替えた結果が保存され、再起動後も同じ順で表示されること。"""
     m = Manager(tmp_path)
-    ids = [m.create(prog(SLEEPER, name=n)).id for n in "abc"]
+    ids = [m.create(unit(SLEEPER, name=n)).id for n in "abc"]
     m.reorder([ids[2], ids[0], ids[1]])
     assert [p.order for p in m.list()] == [0, 1, 2]
     assert _names(tmp_path) == ["c", "a", "b"]
@@ -80,7 +80,7 @@ def test_reorder_ignores_unknown_duplicate_and_missing(tmp_path):
     アプリが消えたり重複したりしないこと。
     """
     m = Manager(tmp_path)
-    c = [m.create(prog(SLEEPER, name=n)).id for n in "abc"][2]
+    c = [m.create(unit(SLEEPER, name=n)).id for n in "abc"][2]
     # 未知 id・重複は無視。指定のなかった a, b は元の順で後ろへ
     m.reorder(["nope", c, c])
     assert _names(tmp_path) == ["c", "a", "b"]
@@ -147,7 +147,7 @@ def _groups_json(home) -> list:
     return json.loads((home / "groups.json").read_text(encoding="utf-8"))
 
 
-def test_old_programs_go_to_default_group(tmp_path):
+def test_old_units_go_to_default_group(tmp_path):
     """group のない(この仕組みを入れる前の)programs.json や、手で書いた使えない
     group の項目が、起動を止めずに Default グループに入ること。
     """
@@ -198,7 +198,7 @@ def test_group_order_and_empty_groups_persist(tmp_path):
     m = Manager(tmp_path)
     m.add_group("dev")
     m.add_group("ops")
-    p = m.create(prog(SLEEPER, group="dev"))
+    p = m.create(unit(SLEEPER, group="dev"))
     m.reorder_groups(["ops", "dev"])
     m.delete(p.id)
     assert _groups_json(tmp_path) == ["ops", "dev", "Default"]
@@ -227,15 +227,15 @@ def test_add_group_rejects_duplicate(tmp_path):
     assert m.groups() == ["Default", "dev", "Dev"]
 
 
-def test_rename_group_moves_programs(tmp_path):
+def test_rename_group_moves_units(tmp_path):
     """グループの名前を変えると、並び順の位置を保ったまま、所属する項目も
     新しい名前に付け替わり、起動し直しても残ること。
     """
     m = Manager(tmp_path)
     m.add_group("dev")
     m.add_group("ops")
-    a = m.create(prog(SLEEPER, group="dev"))
-    b = m.create(prog(SLEEPER, group="ops"))
+    a = m.create(unit(SLEEPER, group="dev"))
+    b = m.create(unit(SLEEPER, group="ops"))
     m.rename_group("dev", "開発")
     m2 = Manager(tmp_path)
     assert m2.groups() == ["Default", "開発", "ops"]
@@ -249,7 +249,7 @@ def test_rename_group_rejects_duplicate_and_default(tmp_path):
     m = Manager(tmp_path)
     m.add_group("dev")
     m.add_group("ops")
-    p = m.create(prog(SLEEPER, group="dev"))
+    p = m.create(unit(SLEEPER, group="dev"))
     for to in ("ops", "Default"):
         with pytest.raises(RuntimeError, match="既にあります"):
             m.rename_group("dev", to)
@@ -270,7 +270,7 @@ def test_delete_group_only_when_empty(tmp_path):
     m = Manager(tmp_path)
     m.add_group("dev")
     m.add_group("empty")
-    m.create(prog(SLEEPER, group="dev"))
+    m.create(unit(SLEEPER, group="dev"))
     with pytest.raises(RuntimeError, match="項目が残って"):
         m.delete_group("dev")
     with pytest.raises(RuntimeError, match="Default"):
@@ -286,7 +286,7 @@ def test_reorder_moves_program_to_other_group(tmp_path):
     一覧に無いグループへ移した場合はグループの一覧にも足されること。
     """
     m = Manager(tmp_path)
-    a, b, c = (m.create(prog(SLEEPER, name=n)).id for n in "abc")
+    a, b, c = (m.create(unit(SLEEPER, name=n)).id for n in "abc")
     m.reorder([c, a, b], {a: "dev", "nope": "dev"})
     m2 = Manager(tmp_path)
     assert [(p.name, p.group) for p in m2.list()] == [
@@ -302,8 +302,8 @@ def test_create_and_update_add_new_group(tmp_path):
     グループの一覧と食い違わないこと。
     """
     m = Manager(tmp_path)
-    p = m.create(prog(SLEEPER, group="x"))
-    m.update(p.id, prog(SLEEPER, id=p.id, group="y"))
+    p = m.create(unit(SLEEPER, group="x"))
+    m.update(p.id, unit(SLEEPER, id=p.id, group="y"))
     assert m.get(p.id).group == "y"
     assert _groups_json(tmp_path) == ["Default", "x", "y"]
 
@@ -313,7 +313,7 @@ def test_create_and_update_add_new_group(tmp_path):
 
 def test_start_stop(mgr):
     """起動・停止で状態とプロセスの実体が一致し、実行中の二重起動を拒否すること。"""
-    p = mgr.create(prog(SLEEPER))
+    p = mgr.create(unit(SLEEPER))
     assert mgr.status(p.id)["state"] == "stopped"
     mgr.start(p.id)
     st = mgr.status(p.id)
@@ -328,7 +328,7 @@ def test_start_stop(mgr):
 
 def test_stop_kills_whole_tree(mgr):
     """停止したときに孫プロセスが取り残されないこと。"""
-    p = mgr.create(prog(TREE))
+    p = mgr.create(unit(TREE))
     mgr.start(p.id)
     wait_until(lambda: "hello" in mgr.read_log(p.id))
     root = psutil.Process(mgr.status(p.id)["pid"])
@@ -343,7 +343,7 @@ def test_stop_kills_whole_tree(mgr):
 
 def test_restart_gives_new_process(mgr):
     """再起動で古いプロセスが終了し、新しいプロセスに入れ替わること。"""
-    p = mgr.create(prog(SLEEPER))
+    p = mgr.create(unit(SLEEPER))
     mgr.start(p.id)
     old = mgr.status(p.id)["pid"]
     mgr.restart(p.id)
@@ -357,7 +357,7 @@ def test_restart_gives_new_process(mgr):
 )
 def test_exit_states(mgr, cmd, state, code):
     """自分で終了したプログラムについて、正常終了と異常終了を画面で区別できること。"""
-    p = mgr.create(prog(cmd))
+    p = mgr.create(unit(cmd))
     mgr.start(p.id)
     st = wait_until(lambda: (s := mgr.status(p.id))["state"] != "running" and s)
     assert st == {"state": state, "exit_code": code}
@@ -366,7 +366,7 @@ def test_exit_states(mgr, cmd, state, code):
 def test_log_captures_output(mgr):
     """子の出力と起動マーカーがログに残ること。"""
     cmd = EXIT0.replace("print('bye')", "print('v=42')")
-    p = mgr.create(prog(cmd))
+    p = mgr.create(unit(cmd))
     mgr.start(p.id)
     wait_until(lambda: "v=42" in mgr.read_log(p.id))
     assert "===== start" in mgr.read_log(p.id)
@@ -377,9 +377,9 @@ def test_each_start_writes_new_log_file(mgr, monkeypatch):
     stamps = iter(["2026-01-01_000001", "2026-01-01_000002"])
     orig = mgr.logs.path
     monkeypatch.setattr(
-        mgr.logs, "path", lambda pid, s=None: orig(pid, s or next(stamps))
+        mgr.logs, "path", lambda unit_id, s=None: orig(unit_id, s or next(stamps))
     )
-    p = mgr.create(prog(EXIT0))
+    p = mgr.create(unit(EXIT0))
     for _ in range(2):
         mgr.start(p.id)
         wait_until(lambda: mgr.status(p.id)["state"] != "running")
@@ -396,7 +396,7 @@ def test_started_program_env_has_no_own_venv(mgr, own_venv):
         "import os; print('venv=' + os.environ.get('VIRTUAL_ENV', 'none')); "
         "print('path=' + os.environ['PATH'])"
     )
-    p = mgr.create(prog(pyc(code)))
+    p = mgr.create(unit(pyc(code)))
     mgr.start(p.id)
     # 起動行にもコマンド文字列が出るので、行全体の一致で子の出力を待つ
     # (PATH が無関係なパスだけになっていること)
@@ -414,7 +414,7 @@ def test_open_terminal_env_has_no_own_venv(mgr, own_venv, monkeypatch, tmp_path,
     monkeypatch.setattr(manager.subprocess, "Popen", lambda *a, **kw: calls.append(kw))
     monkeypatch.setattr(manager.foreground, "snapshot", lambda *a: set())
     monkeypatch.setattr(manager.foreground, "front_new_window", lambda *a, **kw: None)
-    p = mgr.create(prog(pyc("pass")))
+    p = mgr.create(unit(pyc("pass")))
     mgr.open_terminal(p.id)
     assert "VIRTUAL_ENV" not in calls[0]["env"]
     assert calls[0]["env"]["PATH"] == own_venv[2]
@@ -422,7 +422,7 @@ def test_open_terminal_env_has_no_own_venv(mgr, own_venv, monkeypatch, tmp_path,
 
 def test_sampling(mgr):
     """UI に表示するプロセス数・CPU・メモリと履歴が記録されること。"""
-    p = mgr.create(prog(SLEEPER))
+    p = mgr.create(unit(SLEEPER))
     mgr.start(p.id)
     run = mgr._runs[p.id]
     mgr._sample_one(run)
@@ -435,7 +435,7 @@ def test_sampling(mgr):
 
 def test_delete_stops_running(mgr):
     """実行中のアプリを削除しても、管理できないプロセスが残らないこと。"""
-    p = mgr.create(prog(SLEEPER))
+    p = mgr.create(unit(SLEEPER))
     mgr.start(p.id)
     pid = mgr.status(p.id)["pid"]
     mgr.delete(p.id)
@@ -444,7 +444,7 @@ def test_delete_stops_running(mgr):
 
 def _cwd_of_started(mgr, command, **kw):
     cmd = pyc("import os; print('cwd=' + os.getcwd())")
-    p = mgr.create(prog(command or cmd, **kw))
+    p = mgr.create(unit(command or cmd, **kw))
     mgr.start(p.id)
     wait_until(lambda: mgr.status(p.id)["state"] != "running")
     return mgr.read_log(p.id)
@@ -471,9 +471,9 @@ def test_explicit_cwd_wins(mgr, tmp_path):
 
 def test_cwd_kept_only_for_cli(tmp_path):
     """cwd は CLI 型だけが持ち、カスタム型の programs.json には混ざらないこと。"""
-    cli = ProgramIn(id="a", name="a", command="x.exe", cwd=" C:\\w ")
+    cli = UnitIn(id="a", name="a", command="x.exe", cwd=" C:\\w ")
     assert cli.cwd == "C:\\w" and cli.dump()["cwd"] == "C:\\w"
-    custom = ProgramIn(
+    custom = UnitIn(
         id="b", name="b", kind="custom", cwd="C:\\w", commands={"start": "x"}
     )
     assert "cwd" not in custom.dump()
@@ -491,10 +491,10 @@ def test_duplicate_id_rejected(tmp_path):
     )
     m = Manager(tmp_path)
     with pytest.raises(RuntimeError, match="既に使われて"):
-        m.create(prog(SLEEPER, id="web"))
-    m.create(prog(SLEEPER, id="api"))
+        m.create(unit(SLEEPER, id="web"))
+    m.create(unit(SLEEPER, id="api"))
     with pytest.raises(RuntimeError, match="既に使われて"):
-        m.create(prog(SLEEPER, id="api"))
+        m.create(unit(SLEEPER, id="api"))
     assert [p.id for p in m.list()] == ["Web", "api"]
 
 
@@ -535,12 +535,12 @@ def test_rename_moves_logs_and_state(tmp_path):
     引き継がれ、ランチャーを起動し直しても新しい id のままであること。
     """
     m = Manager(tmp_path)
-    a = m.create(prog(EXIT0, id="aaa", name="a"))
-    m.create(prog(SLEEPER, id="bbb", name="b"))
+    a = m.create(unit(EXIT0, id="aaa", name="a"))
+    m.create(unit(SLEEPER, id="bbb", name="b"))
     m.start(a.id)
     wait_until(lambda: m.status(a.id)["state"] == "exited")
 
-    m.update("aaa", prog(EXIT0, id="new-a", name="a"))
+    m.update("aaa", unit(EXIT0, id="new-a", name="a"))
     with pytest.raises(KeyError):
         m.get("aaa")
     assert [p.id for p in m.list()] == ["new-a", "bbb"]
@@ -555,34 +555,34 @@ def test_rename_rejected_while_running(mgr):
     """実行中の子はログファイルに書き続けているので、id を変えるとログが分かれ、
     再接続の記録とも食い違う。実行中は何も変えずに拒否すること。
     """
-    p = mgr.create(prog(SLEEPER, id="run", name="r"))
+    p = mgr.create(unit(SLEEPER, id="run", name="r"))
     mgr.start(p.id)
     with pytest.raises(RuntimeError, match="停止してから"):
-        mgr.update(p.id, prog(SLEEPER, id="run2", name="changed"))
+        mgr.update(p.id, unit(SLEEPER, id="run2", name="changed"))
     assert mgr.get("run").name == "r"
     assert mgr.status("run")["state"] == "running"
     assert all(f.name.startswith("run.") for f in mgr.logs.dir.iterdir())
     mgr.stop(p.id)
-    assert mgr.update(p.id, prog(SLEEPER, id="run2", name="r")).id == "run2"
+    assert mgr.update(p.id, unit(SLEEPER, id="run2", name="r")).id == "run2"
 
 
 def test_rename_to_duplicate_rejected(mgr):
     """id の変更で別の項目と重なるのを防ぐ。大文字小文字だけの違いも重複とみなす。"""
-    mgr.create(prog(SLEEPER, id="one"))
-    mgr.create(prog(SLEEPER, id="two"))
+    mgr.create(unit(SLEEPER, id="one"))
+    mgr.create(unit(SLEEPER, id="two"))
     with pytest.raises(RuntimeError, match="既に使われて"):
-        mgr.update("two", prog(SLEEPER, id="one"))
+        mgr.update("two", unit(SLEEPER, id="one"))
     assert [p.id for p in mgr.list()] == ["one", "two"]
 
 
 def test_kind_change_rejected_while_running(mgr, env):
     """実行中の CLI の種類を変えて、管理できないプロセスが残るのを防ぐ。"""
-    p = mgr.create(prog(SLEEPER))
+    p = mgr.create(unit(SLEEPER))
     mgr.start(p.id)
     with pytest.raises(RuntimeError):
-        mgr.update(p.id, custom_prog(env[1], id=p.id))
+        mgr.update(p.id, custom_unit(env[1], id=p.id))
     mgr.stop(p.id)
-    assert mgr.update(p.id, custom_prog(env[1], id=p.id)).kind == "custom"
+    assert mgr.update(p.id, custom_unit(env[1], id=p.id)).kind == "custom"
 
 
 # ---- ランチャーの終了に巻き込まない・再接続 ----------------------------------
@@ -610,9 +610,9 @@ def _start_in_other_launcher(home: Path, command: str) -> tuple[str, int]:
         "import sys, time\n"
         "from pathlib import Path\n"
         "from noct_launch.core.manager import Manager\n"
-        "from noct_launch.core.models import ProgramIn\n"
+        "from noct_launch.core.models import UnitIn\n"
         f"m = Manager(Path({str(home)!r}))\n"
-        f"p = m.create(ProgramIn(id='t', name='t', command={command!r}))\n"
+        f"p = m.create(UnitIn(id='t', name='t', command={command!r}))\n"
         "m.start(p.id)\n"
         "print(p.id, m.status(p.id)['pid'], flush=True)\n"
         "time.sleep(600)\n"
@@ -621,12 +621,12 @@ def _start_in_other_launcher(home: Path, command: str) -> tuple[str, int]:
         [sys.executable, "-c", code], stdout=subprocess.PIPE, text=True
     )
     try:
-        pid, child = launcher.stdout.readline().split()
+        unit_id, child = launcher.stdout.readline().split()
     finally:
         launcher.kill()  # TerminateProcess: 終了処理の走らない強制終了
         launcher.wait()
         launcher.stdout.close()
-    return pid, int(child)
+    return unit_id, int(child)
 
 
 def test_graceful_stop_reaches_own_console(mgr, monkeypatch):
@@ -634,7 +634,7 @@ def test_graceful_stop_reaches_own_console(mgr, monkeypatch):
     いきなり強制終了せずに後片付けの機会を与えられること。
     """
     monkeypatch.setattr(manager, "STOP_TIMEOUT", 20)
-    p = mgr.create(prog(BREAKABLE))
+    p = mgr.create(unit(BREAKABLE))
     mgr.start(p.id)
     wait_until(lambda: "ready" in mgr.read_log(p.id))
     t0 = time.monotonic()
@@ -648,18 +648,18 @@ def test_survives_launcher_kill_and_reattaches(tmp_path, monkeypatch):
     同じプロセスを実行中として引き継ぎ、穏やかに停止できること。
     """
     monkeypatch.setattr(manager, "STOP_TIMEOUT", 20)
-    pid, child = _start_in_other_launcher(tmp_path, BREAKABLE)
+    unit_id, child = _start_in_other_launcher(tmp_path, BREAKABLE)
     try:
         assert psutil.pid_exists(child)
         m = Manager(tmp_path)
-        st = m.status(pid)
+        st = m.status(unit_id)
         assert st["state"] == "running" and st["pid"] == child
         assert st["uptime"] >= 0
-        wait_until(lambda: "ready" in m.read_log(pid))
+        wait_until(lambda: "ready" in m.read_log(unit_id))
 
-        m.stop(pid)
-        assert m.status(pid)["state"] == "stopped"
-        assert "got break" in m.read_log(pid)
+        m.stop(unit_id)
+        assert m.status(unit_id)["state"] == "stopped"
+        assert "got break" in m.read_log(unit_id)
         assert not psutil.pid_exists(child)
         # 止めたものは次の起動で再接続しない
         assert json.loads((tmp_path / "runs.json").read_text(encoding="utf-8")) == {}
@@ -667,7 +667,7 @@ def test_survives_launcher_kill_and_reattaches(tmp_path, monkeypatch):
         _kill_tree(child)
 
 
-def test_reattached_program_reports_exit_code(tmp_path):
+def test_reattached_unit_reports_exit_code(tmp_path):
     """引き継いだプロセスが自分で終了したときも、正常終了と異常終了を区別できること。"""
     flag = tmp_path / "quit.flag"
     cmd = (
@@ -675,12 +675,12 @@ def test_reattached_program_reports_exit_code(tmp_path):
         f"[time.sleep(0.1) for _ in iter(lambda: os.path.exists({str(flag)!r}), True)]; "
         f'sys.exit(3)"'
     )
-    pid, child = _start_in_other_launcher(tmp_path, cmd)
+    unit_id, child = _start_in_other_launcher(tmp_path, cmd)
     try:
         m = Manager(tmp_path)
-        assert m.status(pid)["state"] == "running"
+        assert m.status(unit_id)["state"] == "running"
         flag.touch()
-        st = wait_until(lambda: (s := m.status(pid))["state"] != "running" and s)
+        st = wait_until(lambda: (s := m.status(unit_id))["state"] != "running" and s)
         assert st == {"state": "crashed", "exit_code": 3}
     finally:
         _kill_tree(child)
@@ -696,7 +696,7 @@ def test_reattach_rejects_reused_or_dead_pid(tmp_path):
     無関係なプロセスを自分のものとして扱わない(停止で殺さない)こと。
     """
     m = Manager(tmp_path)
-    alive, dead = (m.create(prog(SLEEPER, name=n)).id for n in ("alive", "dead"))
+    alive, dead = (m.create(unit(SLEEPER, name=n)).id for n in ("alive", "dead"))
     # 既に終了したプロセス(PID と作成時刻は終了前に控える)
     gone = subprocess.Popen([sys.executable, "-c", "pass"])
     gone_ct = psutil.Process(gone.pid).create_time()
@@ -729,8 +729,8 @@ def test_reattach_rejects_reused_or_dead_pid(tmp_path):
 )
 def test_broken_runs_file_does_not_block_startup(tmp_path, data):
     """再接続用の記録が壊れていても、ランチャーが起動できなくならないこと。"""
-    pid = Manager(tmp_path).create(prog(SLEEPER)).id
+    unit_id = Manager(tmp_path).create(unit(SLEEPER)).id
     if isinstance(data, dict) and "__id__" in data:
-        data = {pid: data["__id__"]}
+        data = {unit_id: data["__id__"]}
     _write_runs(tmp_path, data)
-    assert Manager(tmp_path).status(pid)["state"] == "stopped"
+    assert Manager(tmp_path).status(unit_id)["state"] == "stopped"

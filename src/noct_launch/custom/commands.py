@@ -96,7 +96,7 @@ def first_line(text: str) -> str:
     return _first(text)[:DETAIL_MAX]
 
 
-_UNITS = {
+_SIZE_FACTORS = {
     "": 1,
     "b": 1,
     "kb": 1000,
@@ -137,7 +137,7 @@ def parse_mem(v: object) -> int | None:
         m = _SIZE_RE.match(v.split("/", 1)[0])
         if not m:
             return None
-        n = float(m[1]) * _UNITS[(m[2] or "").lower()]
+        n = float(m[1]) * _SIZE_FACTORS[(m[2] or "").lower()]
         return int(n) if math.isfinite(n) else None
     n = _number(v)
     return None if n is None else int(n)
