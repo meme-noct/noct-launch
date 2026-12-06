@@ -11,13 +11,12 @@ import logging
 from pathlib import Path
 
 from .files import read_user_text, write_json
+from .models import RENAMED_COMMAND_KEYS
 
 log = logging.getLogger(__name__)
 
 # ユニット設定の旧ファイル名(units.json の前の名前)
 LEGACY_UNITS_FILE = "programs.json"
-# 改名したカスタム型のコマンドのキー(旧 → 新)
-RENAMED_COMMAND_KEYS = {"stats": "metrics"}
 
 
 def migrate_units_file(units_file: Path) -> None:

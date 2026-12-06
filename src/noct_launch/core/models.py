@@ -34,6 +34,9 @@ class Commands(BaseModel):
 
 # カスタム型のコマンドの名前(テンプレートの検証でも使う)
 COMMAND_KEYS: tuple[str, ...] = tuple(Commands.model_fields)
+# 改名したコマンドの名前(旧 → 新)。旧データの移行(core.migrate)と、
+# テンプレートで旧名を見つけたときの警告(custom.templates)で使う
+RENAMED_COMMAND_KEYS = {"stats": "metrics"}
 
 
 # id の書式。ログのファイル名(logs/<id>.<日時>.log)や URL にそのまま使うので、
@@ -61,6 +64,12 @@ def check_id(v: str) -> str:
     if v in _RESERVED_IDS:
         raise ValueError(f"ID に「{v}」は使えません(予約されている名前です)")
     return v
+
+
+# 実行中に id を変えようとしたときのエラー(CLI 型・カスタム型で共通)
+RENAME_WHILE_RUNNING = (
+    "実行中は ID を変更できません。停止してから、もう一度保存してください"
+)
 
 
 # グループ。ユニットの group にグループ名(画面に出す名前そのもの)を持たせる。グループ自体の

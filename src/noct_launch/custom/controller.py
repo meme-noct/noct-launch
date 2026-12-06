@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 
 from ..core.logs import LogStore, decode_output, write_marker
-from ..core.models import Commands, Unit
+from ..core.models import RENAME_WHILE_RUNNING, Commands, Unit
 from ..core.settings import Settings
 from ..win import foreground
 from ..win.procutil import kill_tree, popen_command
@@ -114,9 +114,7 @@ class CustomUnitController:
         if st["busy"]:
             raise RuntimeError("操作の実行中は ID を変更できません")
         if st["state"] in ("running", "starting", "stopping", "restarting"):
-            raise RuntimeError(
-                "実行中は ID を変更できません。停止してから、もう一度保存してください"
-            )
+            raise RuntimeError(RENAME_WHILE_RUNNING)
 
     def check_kind_changeable(self, unit_id: str) -> None:
         """種類を変えてよいか。操作中なら RuntimeError。"""
@@ -355,11 +353,10 @@ class CustomUnitController:
         command = unit.commands.terminal if unit.commands else ""
         if not command:
             raise RuntimeError("ターミナルのコマンドが設定されていません")
-        before = foreground.snapshot(foreground.TERMINAL_CLASSES)
-        # ssh などのコンソールアプリを直接指定しても見えるよう、新しいコンソールで開く
-        # (wt のような GUI アプリなら、コンソールは作られない)
-        popen_command(command, creationflags=subprocess.CREATE_NEW_CONSOLE)
-        foreground.front_new_window(foreground.TERMINAL_CLASSES, before)
+        with foreground.front_launched(foreground.TERMINAL_CLASSES):
+            # ssh などのコンソールアプリを直接指定しても見えるよう、新しいコンソールで開く
+            # (wt のような GUI アプリなら、コンソールは作られない)
+            popen_command(command, creationflags=subprocess.CREATE_NEW_CONSOLE)
 
     def status(self, unit_id: str) -> dict:
         unit, st = self._get(unit_id)

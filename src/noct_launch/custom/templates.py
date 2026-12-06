@@ -15,8 +15,7 @@ import re
 from pathlib import Path
 
 from ..core.files import TOML_ERRORS, read_toml, write_if_missing
-from ..core.migrate import RENAMED_COMMAND_KEYS
-from ..core.models import COMMAND_KEYS
+from ..core.models import COMMAND_KEYS, RENAMED_COMMAND_KEYS
 
 DEFAULT_FILE = Path(__file__).parent / "default_templates.toml"
 

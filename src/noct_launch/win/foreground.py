@@ -10,6 +10,8 @@ from __future__ import annotations
 import ctypes
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -106,3 +108,14 @@ def front_new_window(
             time.sleep(0.1)
 
     threading.Thread(target=run, daemon=True).start()
+
+
+@contextmanager
+def front_launched(classes: set[str], title: str | None = None) -> Iterator[None]:
+    """with の中で開いたウィンドウを、抜けたあとに前面に出す(front_new_window)。
+
+    中で例外になった(開けなかった)ときは何もしない。
+    """
+    before = snapshot(classes)
+    yield
+    front_new_window(classes, before, title=title)

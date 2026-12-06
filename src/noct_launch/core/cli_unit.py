@@ -24,7 +24,7 @@ from ..win.procutil import clean_env, default_cwd, kill_all, popen_command, tree
 from ..win.winproc import AttachedProcess
 from .files import write_json
 from .logs import LogStore, write_marker
-from .models import HISTORY_LEN, Unit
+from .models import HISTORY_LEN, RENAME_WHILE_RUNNING, Unit
 
 NCPU = psutil.cpu_count() or 1
 STOP_TIMEOUT = 30.0  # 穏やかな停止(CTRL_BREAK)を待つ秒数。超えたら強制終了
@@ -99,9 +99,7 @@ class CliUnitController:
         実行中の子がログファイルを開いたまま書き続けるので、名前を変えられない。
         """
         if self.is_running(unit_id):
-            raise RuntimeError(
-                "実行中は ID を変更できません。停止してから、もう一度保存してください"
-            )
+            raise RuntimeError(RENAME_WHILE_RUNNING)
 
     def check_kind_changeable(self, unit_id: str) -> None:
         """種類を変えてよいか。実行中なら RuntimeError(管理できないプロセスを残さない)。"""
@@ -352,25 +350,23 @@ class CliUnitController:
 
     def open_explorer(self, unit_id: str) -> None:
         d = self.workdir(unit_id)
-        before = foreground.snapshot(foreground.EXPLORER_CLASSES)
-        # Job Object には入れない(ランチャー終了後もウィンドウを残す)
-        os.startfile(d)
         # 既に開いているフォルダは新規ウィンドウにならないので、タイトル(フォルダ名)でも探す
-        foreground.front_new_window(
-            foreground.EXPLORER_CLASSES, before, title=Path(d).name or None
-        )
+        with foreground.front_launched(
+            foreground.EXPLORER_CLASSES, title=Path(d).name or None
+        ):
+            # Job Object には入れない(ランチャー終了後もウィンドウを残す)
+            os.startfile(d)
 
     def open_terminal(self, unit_id: str) -> None:
         d = self.workdir(unit_id)
-        before = foreground.snapshot(foreground.TERMINAL_CLASSES)
-        if shutil.which("wt"):
-            subprocess.Popen(["wt", "-d", d], env=clean_env())
-        else:
-            # Windows Terminal が無ければ新しいコンソールで cmd を開く
-            subprocess.Popen(
-                ["cmd.exe"],
-                cwd=d,
-                env=clean_env(),
-                creationflags=subprocess.CREATE_NEW_CONSOLE,
-            )
-        foreground.front_new_window(foreground.TERMINAL_CLASSES, before)
+        with foreground.front_launched(foreground.TERMINAL_CLASSES):
+            if shutil.which("wt"):
+                subprocess.Popen(["wt", "-d", d], env=clean_env())
+            else:
+                # Windows Terminal が無ければ新しいコンソールで cmd を開く
+                subprocess.Popen(
+                    ["cmd.exe"],
+                    cwd=d,
+                    env=clean_env(),
+                    creationflags=subprocess.CREATE_NEW_CONSOLE,
+                )
