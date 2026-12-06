@@ -15,6 +15,8 @@ from .core.manager import default_home
 from .opener import open_when_ready
 
 MUTEX_NAME = "Local\\noct-launch-tray"
+OPEN_EVENT_NAME = "Local\\noct-launch-tray-open"
+WAIT_OBJECT_0 = 0
 ERROR_ALREADY_EXISTS = 183
 
 
@@ -46,11 +48,18 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=29831)
     args = ap.parse_args()
     # 二重起動防止(ハンドルはプロセス終了まで保持する)
-    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX_NAME)
-    if ctypes.windll.kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
-        # 起動済みのインスタンスのトークンは知りようがない(ファイルに書かない方針)。
-        # Cookie が残っていればそのまま開け、なければ案内ページが出る。
-        webbrowser.open(f"http://127.0.0.1:{args.port}/")
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    kernel32.CreateEventW.restype = ctypes.c_void_p
+    kernel32.SetEvent.argtypes = [ctypes.c_void_p]
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    # 「UIを開いて」の合図。起動済みのインスタンスのトークンは新しいほうからは
+    # 知りようがない(ファイルに書かない方針)ので、起動済みの側にトークン付きで開かせる。
+    # 先に作っておけば、先行側が待ち始める前に合図しても取りこぼさない(自動リセット)
+    open_event = kernel32.CreateEventW(None, False, False, OPEN_EVENT_NAME)
+    mutex = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+        kernel32.SetEvent(open_event)
         return
 
     # 「UIを開く」でも常にトークン付きで開く(Cookie が消えていても入れるように)
@@ -77,6 +86,14 @@ def main() -> None:
 
     def open_ui(icon: pystray.Icon | None = None, item=None) -> None:
         webbrowser.open(url)
+
+    def watch_open_event() -> None:
+        # 2つ目の起動からの合図でUIを開く。終了時に止まるよう短い間隔で待つ
+        while not server.should_exit:
+            if kernel32.WaitForSingleObject(open_event, 500) == WAIT_OBJECT_0:
+                open_ui()
+
+    threading.Thread(target=watch_open_event, name="open-event", daemon=True).start()
 
     def quit_app(icon: pystray.Icon, item=None) -> None:
         # 管理下のユニットは止めずに終了する(lifespan 参照)
