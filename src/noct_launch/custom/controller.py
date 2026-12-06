@@ -14,6 +14,7 @@ from collections.abc import Callable
 from ..core.logs import LogStore, decode_output, write_marker
 from ..core.models import Commands, Unit
 from ..core.settings import Settings
+from ..win import foreground
 from ..win.procutil import kill_tree, popen_command
 from . import commands
 from .commands import CustomState
@@ -103,7 +104,35 @@ class CustomController:
             if old in self._states:
                 self._states[new] = self._states.pop(old)
 
+    def check_renamable(self, unit_id: str) -> None:
+        """id を変えてよいか。実行中・操作中なら RuntimeError。
+
+        状態コマンドで分かる範囲で確かめる(状態が不明・状態コマンドなしの場合は
+        確かめられないので、UI 側で利用者に注意を出す)。
+        """
+        st = self.status(unit_id)
+        if st["busy"]:
+            raise RuntimeError("操作の実行中は ID を変更できません")
+        if st["state"] in ("running", "starting", "stopping", "restarting"):
+            raise RuntimeError(
+                "実行中は ID を変更できません。停止してから、もう一度保存してください"
+            )
+
+    def check_kind_changeable(self, unit_id: str) -> None:
+        """種類を変えてよいか。操作中なら RuntimeError。"""
+        if self.is_busy(unit_id):
+            raise RuntimeError("操作の実行中は種類を変更できません")
+
     # ---- 操作 ----------------------------------------------------------
+    def start(self, unit_id: str) -> None:
+        self.begin(unit_id, "start")
+
+    def stop(self, unit_id: str) -> None:
+        self.begin(unit_id, "stop")
+
+    def restart(self, unit_id: str) -> None:
+        self.begin(unit_id, "restart")
+
     def begin(self, unit_id: str, op: str) -> None:
         """起動・停止・再起動をバックグラウンドで始める(VM の起動などは時間がかかる)。"""
         unit, st = self._get(unit_id)
@@ -317,6 +346,21 @@ class CustomController:
             if self._stop_evt.wait(self.settings.check_interval):
                 return
 
+    # ---- フォルダ・ターミナルを開く --------------------------------------------
+    def open_explorer(self, unit_id: str) -> None:
+        raise RuntimeError("カスタム型のユニットでは、フォルダを開けません")
+
+    def open_terminal(self, unit_id: str) -> None:
+        unit = self._get_unit(unit_id)
+        command = unit.commands.terminal if unit.commands else ""
+        if not command:
+            raise RuntimeError("ターミナルのコマンドが設定されていません")
+        before = foreground.snapshot(foreground.TERMINAL_CLASSES)
+        # ssh などのコンソールアプリを直接指定しても見えるよう、新しいコンソールで開く
+        # (wt のような GUI アプリなら、コンソールは作られない)
+        popen_command(command, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        foreground.front_new_window(foreground.TERMINAL_CLASSES, before)
+
     def status(self, unit_id: str) -> dict:
         unit, st = self._get(unit_id)
         with st.lock:
@@ -348,10 +392,14 @@ class CustomController:
                     d |= {"mem": st.mem[-1], "mem_hist": mem}
             return d
 
-    def read_log(self, unit: Unit, max_bytes: int) -> str:
-        """ログコマンドの出力を返す。前回の実行が終わっていなければ、前回の出力を返す。"""
-        assert unit.commands is not None
-        _, st = self._get(unit.id)
+    def read_log(self, unit_id: str, max_bytes: int) -> str:
+        """ログコマンドの出力を返す。前回の実行が終わっていなければ、前回の出力を返す。
+
+        ログコマンドがなければ、ユニットログ(操作のコマンドの出力)を返す。
+        """
+        unit, st = self._get(unit_id)
+        if not (unit.commands and unit.commands.log):
+            return self._logs.read_tail(unit_id, max_bytes)
         r = self._capture(st, "log", unit.commands.log)
         if r is None:
             return st.last_log

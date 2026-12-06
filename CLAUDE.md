@@ -63,7 +63,8 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
     - `ui.js`: DOM に触らないロジック(ボタンの可否、カードの HTML、テンプレートの展開など)。テストはここに寄せる。
     - `morphdom.js`: 同梱した外部ライブラリ(MIT)。編集禁止、アップデート時はファイルごと差し替える
 - `core/`
-  - `manager.py`: 中核。ユニット設定の保存・読み込み(`units.json`)、`runs.json` による再接続、CLI のプロセスの起動・停止と CPU・メモリの計測、種類(CLI / カスタム型)ごとの処理の振り分け。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中の CLI 型ユニットを2秒ごとに計測する。
+  - `manager.py`: 中核。ユニット設定とグループの保存・読み込み(`units.json` / `groups.json`)と、種類(CLI / カスタム型)別の特化モジュール(`Manager.cli_unit` / `Manager.custom`)への振り分け。それぞれの担当クラスは共通する名前のメソッド(`start` / `stop` / `restart` / `status` / `read_log` / `open_terminal` / `forget` / `rename` など)を持つ。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が2秒ごとに CLI 型ユニットを計測させる。
+  - `cli_unit.py`: CLI 型。プロセスの起動・停止、CPU・メモリの計測、`runs.json` による再接続、作業フォルダ・ターミナルを開く処理。
   - `models.py`: ユニット設定の型(`Unit` / `UnitIn` / `Commands`)と ID の検証。
   - `logs.py`: ログファイル(`logs/`)の置き場所・一覧・掃除・改名・末尾の読み出し、見出し行(`=====`)の書き込みと、表示用のデコード(UTF-8 / OEM コードページの混在、ANSI の除去)。
   - `settings.py`: `settings.toml` の読み込みと雛形の生成(形式は公開仕様として `docs/settings.md`)。
@@ -81,7 +82,7 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
 
 ## テストの書き方
 
-- テストは、主に守っている仕様を持つモジュールと同じ階層に置く(`src/noct_launch/core/manager.py` → `tests/core/test_manager.py`)。Manager 経由で動かす結合テストも、確かめたい仕様の持ち主の側に置く(例: カスタム型の操作は `tests/custom/test_controller.py`)。
+- テストは、主に守っている仕様を持つモジュールと同じ階層に置く(`src/noct_launch/core/manager.py` → `tests/core/test_manager.py`)。Manager 経由で動かす結合テストも、確かめたい仕様の持ち主の側に置く(例: CLI 型の操作は `tests/core/test_cli_unit.py`、カスタム型の操作は `tests/custom/test_controller.py`)。
 - 共有の定数と補助関数は `tests/helpers.py`(`from helpers import ...`)、フィクスチャは `tests/conftest.py` に置く。`conftest` から直接 import しない。
 - テストのファイル名は、フォルダが違っても重複させない(`tests/` 以下に `__init__.py` を置いていないため)。
 
@@ -92,6 +93,6 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
 
 ## はまりどころ
 
-プロセス制御やコンソール周りの細かい事情は、該当コード(`core/manager.py` の `start` / `stop` / `_sample_one`、`tray.py`、`app.py` のミドルウェア、テスト)のコメントに書いてある。ここにはコードの外の注意だけを置く。
+プロセス制御やコンソール周りの細かい事情は、該当コード(`core/cli_unit.py` の `start` / `_spawn` / `stop` / `sample`、`tray.py`、`app.py` のミドルウェア、テスト)のコメントに書いてある。ここにはコードの外の注意だけを置く。
 
 - `uv run` を `TerminateProcess` で終了しても、その子の Python は生き残る。テスト用スクリプトから `uv run` でサーバーを起動した場合は、`uv` の PID ではなく、ポートを listen している PID を kill すること。

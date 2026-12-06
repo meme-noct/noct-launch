@@ -6,7 +6,7 @@ import sys
 import pytest
 from helpers import pyc
 
-from noct_launch.core import manager
+from noct_launch.core import cli_unit
 from noct_launch.core.manager import Manager
 from noct_launch.custom import controller
 
@@ -16,7 +16,7 @@ def _short_stop_timeout(monkeypatch):
     """停止待ちの30秒を縮める。CTRL_BREAK が届かない・無視する子プロセスがあると、
     停止テストのたびに 30 秒待たされてテスト全体が極端に遅くなるのを防ぐ。
     """
-    monkeypatch.setattr(manager, "STOP_TIMEOUT", 0.5)
+    monkeypatch.setattr(cli_unit, "STOP_TIMEOUT", 0.5)
 
 
 @pytest.fixture

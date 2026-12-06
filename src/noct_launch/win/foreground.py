@@ -35,6 +35,10 @@ kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 
 SW_RESTORE = 9
 
+# 開いたあと前面に出すウィンドウのクラス名
+EXPLORER_CLASSES = {"CabinetWClass"}
+TERMINAL_CLASSES = {"CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass"}
+
 
 def _windows(classes: set[str]) -> dict[int, str]:
     """可視のトップレベルウィンドウのうち、クラス名が classes のもの {hwnd: タイトル}。"""

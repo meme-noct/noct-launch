@@ -90,6 +90,16 @@ def test_invalid_group_rejected(bad):
         unit(SLEEPER, group=bad)
 
 
+def test_cwd_kept_only_for_cli(tmp_path):
+    """cwd は CLI 型だけが持ち、カスタム型の units.json には混ざらないこと。"""
+    cli = UnitIn(id="a", name="a", command="x.exe", cwd=" C:\\w ")
+    assert cli.cwd == "C:\\w" and cli.dump()["cwd"] == "C:\\w"
+    custom = UnitIn(
+        id="b", name="b", kind="custom", cwd="C:\\w", commands={"start": "x"}
+    )
+    assert "cwd" not in custom.dump()
+
+
 def test_units_json_format(tmp_path, env):
     """kind のない旧形式は CLI として読め、保存時には種類に関係しないフィールドを書かないこと
     (docs/custom-commands.md の units.json の形式)。

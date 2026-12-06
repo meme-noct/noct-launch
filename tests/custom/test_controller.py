@@ -14,8 +14,8 @@ from helpers import (
     wait_until,
 )
 
-from noct_launch.core import manager
 from noct_launch.core.manager import Manager
+from noct_launch.custom import controller
 
 
 def test_status_follows_exit_code(mgr, env):
@@ -268,15 +268,17 @@ def test_terminal_and_explorer(mgr, env, monkeypatch):
     """
     calls = []
     monkeypatch.setattr(
-        manager.subprocess, "Popen", lambda *a, **kw: calls.append((a, kw))
+        controller.subprocess, "Popen", lambda *a, **kw: calls.append((a, kw))
     )
-    monkeypatch.setattr(manager.foreground, "snapshot", lambda *a: set())
-    monkeypatch.setattr(manager.foreground, "front_new_window", lambda *a, **kw: None)
+    monkeypatch.setattr(controller.foreground, "snapshot", lambda *a: set())
+    monkeypatch.setattr(
+        controller.foreground, "front_new_window", lambda *a, **kw: None
+    )
     _, cmds = env
     p = mgr.create(custom_unit(cmds, terminal="wt ssh user@vm"))
     mgr.open_terminal(p.id)
     assert calls[0][0][0] == "wt ssh user@vm"
-    assert calls[0][1]["creationflags"] & manager.subprocess.CREATE_NEW_CONSOLE
+    assert calls[0][1]["creationflags"] & controller.subprocess.CREATE_NEW_CONSOLE
 
     q = mgr.create(custom_unit(cmds))
     with pytest.raises(RuntimeError):
