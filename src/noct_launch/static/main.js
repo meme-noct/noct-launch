@@ -26,7 +26,7 @@ async function api(method, url, body) {
 }
 
 // 一覧の DOM は作り直さず、今あるHTML要素に差分だけを書き込む(morphdom)。2秒ごとに作り直すと、
-// 開発者ツールの Elements の展開・フォーカス・ツールチップ・テキスト選択が毎回リセットせれるため。
+// 開発者ツールの Elements の展開・フォーカス・ツールチップ・テキスト選択が毎回リセットされるため。
 // カードとグループは data-id / data-group で対応づける(並べ替えでは要素を作り直さず移動する)
 const nodeKey = n => n.dataset?.id !== undefined ? 'unit:' + n.dataset.id
   : n.dataset?.group !== undefined ? 'group:' + n.dataset.group : undefined;
@@ -35,8 +35,8 @@ function render() {
 }
 
 // 一覧の状態(units / groups)の世代番号。取得を始めるときと、画面側で状態を先に書き換えたとき
-// (actOptimistic)に進める。取得の結果は、始めた後に新しい状態が入っていなければだけ使う。
-// 遅れて届いた古い応答で、並べ替えた直後の並びが一瞬元に戻らないように
+// (actOptimistic)に進める。
+// 取得中に新しい世代番号に書き換わっていた場合は競合とみなし、こちらの取得結果は反映しない。
 let seq = 0, shownSeq = 0;
 
 async function refresh() {
