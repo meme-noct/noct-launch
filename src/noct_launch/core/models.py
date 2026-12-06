@@ -1,6 +1,6 @@
 """項目(プログラム)の定義と、その検証。
 
-programs.json の形式と id の書式は内部仕様として docs/design.md に書いてある。
+units.json の形式と id の書式は内部仕様として docs/design.md に書いてある。
 変えるときはドキュメントも直すこと(旧形式の項目を読める方針も守る)。
 """
 
@@ -22,7 +22,7 @@ class Commands(BaseModel):
     stop: str = ""
     restart: str = ""  # 空なら停止 → 起動
     status: str = ""
-    stats: str = ""
+    metrics: str = ""
     terminal: str = ""
     log: str = ""
 
@@ -83,7 +83,7 @@ def check_group(v: str) -> str:
 
 
 def coerce_group(v: object) -> str:
-    """programs.json の group を読む。無い・空・文字列でなければ DEFAULT_GROUP。
+    """units.json の group を読む。無い・空・文字列でなければ DEFAULT_GROUP。
 
     手で編集されうるので、使えない値でも起動を止めない(order と同じ方針)。
     """
@@ -100,7 +100,7 @@ class UnitBase(BaseModel):
     # 所属するグループの名前。未設定の項目(この仕組みを入れる前の形式を含む)は Default
     group: str = DEFAULT_GROUP
     # "cli": command を常駐プロセスとして起動する / "custom": commands の各コマンドで扱う
-    # programs.json に kind がない項目(旧形式)は cli
+    # units.json に kind がない項目(旧形式)は cli
     kind: Literal["cli", "custom"] = "cli"
     command: str = ""  # cli のときのみ
     commands: Commands | None = None  # custom のときのみ
@@ -142,7 +142,7 @@ class UnitBase(BaseModel):
         return self
 
     def dump(self) -> dict:
-        """programs.json に書く形。種類に関係しない項目は出さない。"""
+        """units.json に書く形。種類に関係しない項目は出さない。"""
         d = self.model_dump()
         if self.kind == "cli":
             d.pop("commands")
@@ -172,7 +172,7 @@ class UnitIn(UnitBase):
 
 
 class Unit(UnitBase):
-    # programs.json から読むときは書式を確かめない(手で書かれた id もそのまま使う)
+    # units.json から読むときは書式を確かめない(手で書かれた id もそのまま使う)
     id: str
     # 表示順(0 始まりの連番)。UnitIn には含めない(編集で順序が変わらないように)
     order: int = 0

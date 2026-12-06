@@ -1,7 +1,7 @@
 // UI のうち DOM に触らないロジック(HTML の文字列の組み立てを含む)。
 // テストは tests/static/ui.test.js(`npm test`)。DOM の配線は main.js。
 
-export const CMD_KEYS = ['start', 'stop', 'restart', 'status', 'stats', 'terminal', 'log'];
+export const CMD_KEYS = ['start', 'stop', 'restart', 'status', 'metrics', 'terminal', 'log'];
 export const LABEL = { running:'実行中', stopped:'停止', exited:'終了', crashed:'異常終了',
   starting:'起動中', stopping:'停止中', restarting:'再起動中', unknown:'不明' };
 // 実行中とみなす状態(ID を変更できない)
@@ -61,10 +61,10 @@ export function cardHtml(p) {
   const { canStart, canStop, canRestart, noStart, noStop, noRestart } = availability(p);
   const cpuMem = (p.cpu !== undefined ? `<span>CPU <b>${p.cpu.toFixed(1)}%</b> ${spark(p.cpu_hist, 5)}</span>` : '')
     + (p.mem !== undefined ? `<span>MEM <b>${fmtMem(p.mem)}</b> ${spark(p.mem_hist)}</span>` : '');
-  // 統計コマンドがあれば、行の先頭にモニタのチェックボックスを出す(統計を定期的に取るか)
-  const monitorBox = custom && c.stats
-    ? `<label class="inline" title="有効にすると統計コマンドを定期的に実行します。取得できない状態が続くと自動で外れます"><input type="checkbox" data-a="monitor" ${p.monitor ? 'checked' : ''}> モニタ</label>` : '';
-  const stats = custom ? (monitorBox + cpuMem)
+  // メトリクスコマンドがあれば、行の先頭にモニタのチェックボックスを出す(統計を定期的に取るか)
+  const monitorBox = custom && c.metrics
+    ? `<label class="inline" title="有効にするとメトリクスコマンドを定期的に実行します。取得できない状態が続くと自動で外れます"><input type="checkbox" data-a="monitor" ${p.monitor ? 'checked' : ''}> モニタ</label>` : '';
+  const metrics = custom ? (monitorBox + cpuMem)
     : run ? `${cpuMem}<span>プロセス数 <b>${p.nproc}</b></span><span>PID <b>${p.pid}</b></span><span>稼働 <b>${fmtUp(p.uptime)}</b></span>`
     : (p.exit_code !== undefined ? `<span>exit code <b>${p.exit_code}</b></span>` : '');
   // 状態コマンドの出力やエラーは外部由来のテキストなので、必ずエスケープする
@@ -87,7 +87,7 @@ export function cardHtml(p) {
       <button data-a="copy" title="この設定をもとに新しい項目を追加する">複製</button>
       <button data-a="del">削除</button>
     </div>
-    ${stats ? `<div class="stats">${stats}</div>` : ''}
+    ${metrics ? `<div class="metrics">${metrics}</div>` : ''}
   </div>`;
 }
 

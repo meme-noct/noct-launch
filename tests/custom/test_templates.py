@@ -204,6 +204,21 @@ id = "typo"
     assert [p["name"] for p in _by_id(templates)["typo"]["placeholders"]] == ["a"]
 
 
+def test_renamed_command_key_warns_with_new_name(tmp_path):
+    """改名前のキー(stats)を使い続けている利用者のファイルで、ただ「未知のコマンド」と
+    出すのではなく、新しいキー名(metrics)を案内すること。読み替えはしない
+    (利用者が書くファイルなので、本人に直してもらう)。
+    """
+    f = tmp_path / "c.toml"
+    f.write_text(
+        MINIMAL.replace("start = 'run {{x}}'", "start = 'run {{x}}'\n  stats = 's'"),
+        encoding="utf-8",
+    )
+    templates, warnings = load_templates(f)
+    assert len(warnings) == 1 and "metrics" in warnings[0] and "未知" not in warnings[0]
+    assert _by_id(templates)["mine"]["commands"]["metrics"] == ""
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("NOCT_LAUNCH_HOME", str(tmp_path))

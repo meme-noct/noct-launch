@@ -76,9 +76,9 @@ describe('cardHtml / listHtml', () => {
     assert.doesNotMatch(html, /data-a="stop" disabled/);
   });
 
-  test('カスタム型は統計コマンドがあるときだけモニタのチェックボックスを出す', () => {
-    // 統計コマンドのない項目でモニタを有効にしても、何も取れない
-    assert.match(cardHtml(custom('running', { stats: 'x' })), /data-a="monitor"/);
+  test('カスタム型はメトリクスコマンドがあるときだけモニタのチェックボックスを出す', () => {
+    // メトリクスコマンドのない項目でモニタを有効にしても、何も取れない
+    assert.match(cardHtml(custom('running', { metrics: 'x' })), /data-a="monitor"/);
     assert.doesNotMatch(cardHtml(custom('running', ALL)), /data-a="monitor"/);
   });
 
@@ -113,7 +113,7 @@ describe('expandTemplate', () => {
     // コピー&ペーストで入った空白がコマンドに混ざらないように。欄が欠けると適用時に undefined が入る
     const c = expandTemplate(tpl, { vm: '  dev  ' });
     assert.equal(c.start, 'start dev ');
-    assert.deepEqual(Object.keys(c), ['start', 'stop', 'restart', 'status', 'stats', 'terminal', 'log']);
+    assert.deepEqual(Object.keys(c), ['start', 'stop', 'restart', 'status', 'metrics', 'terminal', 'log']);
     assert.equal(c.stop, '');
   });
 

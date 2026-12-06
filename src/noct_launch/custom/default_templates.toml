@@ -23,7 +23,7 @@ label = "Docker Desktop"
   # 状態名(running / exited など)を出し、running でなければ 1 で終わる。Windows には sh がないので
   # PowerShell で判定する(docker inspect が失敗したとき、$LASTEXITCODE が 0 以外になる)
   status = '''powershell -NoProfile -Command "$s = docker inspect -f '{{.State.Status}}' {{container}}; if ($LASTEXITCODE -ne 0) { exit 1 }; $s; exit [int]($s -ne 'running')"'''
-  stats = '''docker stats --no-stream --format "{\"cpu\":\"{{.CPUPerc}}\",\"mem\":\"{{.MemUsage}}\"}" {{container}}'''
+  metrics = '''docker stats --no-stream --format "{\"cpu\":\"{{.CPUPerc}}\",\"mem\":\"{{.MemUsage}}\"}" {{container}}'''
   terminal = 'wt docker exec -it {{container}} sh'
   log = 'docker logs --tail 200 {{container}}'
 
@@ -51,7 +51,7 @@ label = "任意の WSL ディストロ上の Docker"
   # 状態名(running / exited など)を出し、running でなければ 1 で終わる
   # ({{.State.Status}} は docker の記法で、placeholder ではないのでそのまま残る)
   status = '''wsl -d {{distro}} -e sh -c "s=$(docker inspect -f '{{.State.Status}}' {{container}}) || exit 1; echo $s; [ $s = running ]"'''
-  stats = '''wsl -d {{distro}} -e docker stats --no-stream --format "{\"cpu\":\"{{.CPUPerc}}\",\"mem\":\"{{.MemUsage}}\"}" {{container}}'''
+  metrics = '''wsl -d {{distro}} -e docker stats --no-stream --format "{\"cpu\":\"{{.CPUPerc}}\",\"mem\":\"{{.MemUsage}}\"}" {{container}}'''
   terminal = 'wt wsl -d {{distro}} -e docker exec -it {{container}} sh'
   log = 'wsl -d {{distro}} -e docker logs --tail 200 {{container}}'
 
@@ -90,5 +90,5 @@ label = "Hyper-V(起動は ps1、停止は Stop-VM、どちらも UAC で昇格�
   stop = '''powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -Command Stop-VM -Name ''{{vm}}'' -ErrorAction Stop'; exit $p.ExitCode"'''
   status = 'ssh -o BatchMode=yes -o ConnectTimeout=3 {{host}} true'
   # ゲスト(Linux)の中から見た CPU 使用率(1秒間)と、使用中のメモリ(MemTotal - MemAvailable)
-  stats = '''ssh -o BatchMode=yes -o ConnectTimeout=3 {{host}} "{ head -1 /proc/stat; sleep 1; head -1 /proc/stat; cat /proc/meminfo; } | awk '/^cpu /{t=0;for(i=2;i<=NF;i++)t+=$i;if(n++){dt=t-pt;di=$5-pi}pt=t;pi=$5} /^MemTotal:/{mt=$2} /^MemAvailable:/{ma=$2} END{printf \"{%ccpu%c:%.1f,%cmem%c:%d}\n\",34,34,(dt?100*(dt-di)/dt:0),34,34,(mt-ma)*1024}'"'''
+  metrics = '''ssh -o BatchMode=yes -o ConnectTimeout=3 {{host}} "{ head -1 /proc/stat; sleep 1; head -1 /proc/stat; cat /proc/meminfo; } | awk '/^cpu /{t=0;for(i=2;i<=NF;i++)t+=$i;if(n++){dt=t-pt;di=$5-pi}pt=t;pi=$5} /^MemTotal:/{mt=$2} /^MemAvailable:/{ma=$2} END{printf \"{%ccpu%c:%.1f,%cmem%c:%d}\n\",34,34,(dt?100*(dt-di)/dt:0),34,34,(mt-ma)*1024}'"'''
   terminal = 'wt ssh {{host}}'

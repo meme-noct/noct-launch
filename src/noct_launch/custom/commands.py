@@ -1,6 +1,6 @@
 """カスタム型の項目(仮想環境など)の実行補助: コマンドの実行、実行時の状態、統計の解釈。
 
-取り決め(状態コマンドの終了コード、統計コマンドの出力形式)は
+取り決め(状態コマンドの終了コード、メトリクスコマンドの出力形式)は
 docs/custom-commands.md に書いてある。変えるときはドキュメントも直すこと。
 """
 
@@ -38,7 +38,7 @@ class CustomState:
     mem: collections.deque = field(
         default_factory=lambda: collections.deque(maxlen=HISTORY_LEN)
     )
-    # ---- 統計のモニタ(統計コマンドを定期実行するか。保存しない。docs/custom-commands.md) ----
+    # ---- 統計のモニタ(メトリクスコマンドを定期実行するか。保存しない。docs/custom-commands.md) ----
     monitor: bool = False
     # 統計が取れない状態が続き始めた時刻(monotonic)。取れたら None に戻す
     fail_since: float | None = None
@@ -48,7 +48,7 @@ class CustomState:
     startup_until: float = 0.0
     # 停止の操作のあと。統計が取れなくなったら、待たずにモニタを無効にする
     stop_pending: bool = False
-    # 同じコマンドを重ねて起動しないための実行中フラグ("status" / "stats" / "log")
+    # 同じコマンドを重ねて起動しないための実行中フラグ("status" / "metrics" / "log")
     busy: set[str] = field(default_factory=set)
     last_log: str = ""  # ログコマンドの直近の出力(実行中に読まれたら代わりに返す)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -143,8 +143,8 @@ def parse_mem(v: object) -> int | None:
     return None if n is None else int(n)
 
 
-def parse_stats(text: str) -> tuple[float | None, int | None]:
-    """統計コマンドの出力(1行目の JSON)を (CPU%, メモリのバイト数) にする。"""
+def parse_metrics(text: str) -> tuple[float | None, int | None]:
+    """メトリクスコマンドの出力(1行目の JSON)を (CPU%, メモリのバイト数) にする。"""
     line = _first(text) if len(text) < 65536 else ""
     try:
         d = json.loads(line)

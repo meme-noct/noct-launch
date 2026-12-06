@@ -24,6 +24,7 @@ from ..custom.controller import CustomController
 from ..win import foreground, winproc
 from ..win.procutil import clean_env, default_cwd, kill_all, popen_command, tree
 from ..win.winproc import AttachedProcess
+from . import migrate
 from .files import read_user_text, write_json
 from .logs import LogStore, write_marker
 from .models import DEFAULT_GROUP, HISTORY_LEN, Unit, UnitIn, check_group
@@ -51,7 +52,7 @@ _ERROR_ACCESS_DENIED = 5
 
 
 def _coerce_order(v: object) -> float:
-    """programs.json の order を並べ替え用の数値にする。使えない値は末尾扱い(inf)。"""
+    """units.json の order を並べ替え用の数値にする。使えない値は末尾扱い(inf)。"""
     if isinstance(v, bool) or not isinstance(v, int | float):
         return math.inf
     return v if math.isfinite(v) else math.inf
@@ -79,8 +80,10 @@ class Run:
 class Manager:
     def __init__(self, home: Path | None = None) -> None:
         self.home = home or default_home()
-        self.config_file = self.home / "programs.json"
-        # グループの並び順(空のグループも含む)。項目の所属は programs.json の group
+        self.units_file = self.home / "units.json"
+        # 旧形式(programs.json)からの移行。読み込みより前に行う
+        migrate.migrate_units_file(self.units_file)
+        # グループの並び順(空のグループも含む)。項目の所属は units.json の group
         self.groups_file = self.home / "groups.json"
         # 実行中のプログラムの記録。ランチャーを起動し直したときの再接続に使う
         self.runs_file = self.home / "runs.json"
@@ -110,11 +113,11 @@ class Manager:
 
     # ---- config -------------------------------------------------------
     def _load(self) -> None:
-        if not self.config_file.exists():
+        if not self.units_file.exists():
             return
         loaded: list[tuple[float, int, Unit]] = []
         # 手で編集されうるので BOM 付きも読む
-        for i, d in enumerate(json.loads(read_user_text(self.config_file))):
+        for i, d in enumerate(json.loads(read_user_text(self.units_file))):
             # order が無い・数値でない・重複している・飛んでいる等でも落とさない。
             # 使える order で安定ソートし(同値や不正値はファイル上の位置順)、振り直す。
             key = _coerce_order(d.get("order"))
@@ -162,7 +165,7 @@ class Manager:
         self._renumber()
         self._sync_groups()
         data = [p.dump() for p in self._units.values()]
-        write_json(self.config_file, data)
+        write_json(self.units_file, data)
         write_json(self.groups_file, self._groups)
 
     # ---- runs (再接続用の記録) ----------------------------------------
@@ -240,7 +243,7 @@ class Manager:
             return self._units[unit_id]
 
     def _check_unique(self, new_id: str, own: str | None = None) -> None:
-        # 手で書かれた programs.json には大文字の id もありうるので、大文字小文字を
+        # 手で書かれた units.json には大文字の id もありうるので、大文字小文字を
         # 無視して比べる(ログのファイル名が Windows では区別されないため)
         for i in self._units:
             if i != own and i.lower() == new_id.lower():

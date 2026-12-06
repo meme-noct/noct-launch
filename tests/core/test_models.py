@@ -1,4 +1,4 @@
-"""項目の定義(core/models.py)のテスト: id の書式、必須のコマンド、programs.json の形式。"""
+"""項目の定義(core/models.py)のテスト: id の書式、必須のコマンド、units.json の形式。"""
 
 import json
 
@@ -67,7 +67,7 @@ def test_required_commands(body):
 
 def test_any_single_command_is_enough(mgr):
     """監視だけ・ssh を開くだけの項目のように、コマンドが1つだけの項目も登録できること。"""
-    for key in ("start", "stats", "terminal", "status", "log"):
+    for key in ("start", "metrics", "terminal", "status", "log"):
         assert mgr.create(
             UnitIn(id=key, name=key, kind="custom", commands=Commands(**{key: "x"}))
         ).commands
@@ -90,17 +90,17 @@ def test_invalid_group_rejected(bad):
         unit(SLEEPER, group=bad)
 
 
-def test_programs_json_format(tmp_path, env):
+def test_units_json_format(tmp_path, env):
     """kind のない旧形式は CLI として読め、保存時には種類に関係しない項目を書かないこと
-    (docs/custom-commands.md の programs.json の形式)。
+    (docs/custom-commands.md の units.json の形式)。
     """
-    (tmp_path / "programs.json").write_text(
+    (tmp_path / "units.json").write_text(
         json.dumps([{"id": "old", "name": "old", "command": "x"}]), encoding="utf-8"
     )
     m = Manager(tmp_path)
     assert m.get("old").kind == "cli"
     m.create(custom_unit(env[1]))
-    saved = json.loads((tmp_path / "programs.json").read_text(encoding="utf-8"))
+    saved = json.loads((tmp_path / "units.json").read_text(encoding="utf-8"))
     assert saved[0]["kind"] == "cli" and "commands" not in saved[0]
     assert saved[1]["kind"] == "custom" and "command" not in saved[1]
     assert saved[1]["commands"]["status"] == env[1]["status"]

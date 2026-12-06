@@ -39,8 +39,8 @@
   fieldset { border:1px solid var(--bd); border-radius:8px; margin:10px 0; }
   select { font:inherit; padding:3px 6px; border:1px solid var(--bd); border-radius:6px; background:transparent; color:inherit; }
   select option { color:initial; }
-  .stats { display:flex; gap:18px; align-items:center; color:var(--mu); font-size:14px; grid-column:1 / -1; flex-wrap:wrap; }
-  .stats b { color:inherit; font-weight:600; font-variant-numeric: tabular-nums; }
+  .metrics { display:flex; gap:18px; align-items:center; color:var(--mu); font-size:14px; grid-column:1 / -1; flex-wrap:wrap; }
+  .metrics b { color:inherit; font-weight:600; font-variant-numeric: tabular-nums; }
   svg.spark { width:90px; height:22px; vertical-align:middle; }
   svg.spark polyline { fill:none; stroke:currentColor; stroke-width:1.5; }
   .actions { display:flex; gap:4px; }
@@ -98,7 +98,7 @@
     <label>停止コマンド</label><textarea name="c_stop" rows="2"></textarea>
     <label>再起動コマンド(空欄の場合、停止 → 起動で代用)</label><textarea name="c_restart" rows="2"></textarea>
     <label>状態コマンド(終了コード 0 なら実行中。出力の1行目を表示。空欄なら状態バッジを表示しません)</label><textarea name="c_status" rows="2"></textarea>
-    <label>統計コマンド({"cpu": %, "mem": バイト} の JSON を1行出す。一覧画面の「モニタ」が有効な間、定期的に実行します)</label><textarea name="c_stats" rows="2"></textarea>
+    <label>メトリクスコマンド({"cpu": %, "mem": バイト} の JSON を1行出す。一覧画面の「モニタ」が有効な間、定期的に実行します)</label><textarea name="c_metrics" rows="2"></textarea>
     <label>ターミナルコマンド(新しいウィンドウで開く)</label><textarea name="c_terminal" rows="2"></textarea>
     <label>ログコマンド(空なら操作の記録を表示)</label><textarea name="c_log" rows="2"></textarea>
   </div>

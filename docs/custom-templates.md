@@ -25,7 +25,7 @@ TOML です。テンプレート1つが `[[template]]` です。
 | `id` | 必須。テンプレートの識別子。同じ `id` が既定にあれば、それを置き換える |
 | `label` | 選択肢に表示する名前。省略すると `id` |
 | `[[template.placeholder]]` | 入力欄(変数)。いくつでも。下表 |
-| `[template.commands]` | コマンドの既定値。キーは `start` / `stop` / `restart` / `status` / `stats` / `terminal` / `log`([custom-commands.md](custom-commands.md))。省略したキーは空欄になる。1つ以上は必要 |
+| `[template.commands]` | コマンドの既定値。キーは `start` / `stop` / `restart` / `status` / `metrics` / `terminal` / `log`([custom-commands.md](custom-commands.md))。省略したキーは空欄になる。1つ以上は必要 |
 
 ### placeholder
 

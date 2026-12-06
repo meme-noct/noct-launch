@@ -96,4 +96,4 @@ def wait_idle(mgr, unit_id):
     )
 
 
-STATS_OK = "import json; print(json.dumps({'cpu': '12.5%', 'mem': '1.5GiB / 8GiB'}))"
+METRICS_OK = "import json; print(json.dumps({'cpu': '12.5%', 'mem': '1.5GiB / 8GiB'}))"

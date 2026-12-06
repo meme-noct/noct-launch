@@ -91,7 +91,7 @@ def test_reorder_ignores_unknown_duplicate_and_missing(tmp_path):
 def _write_raw(home, entries: list[dict]) -> None:
     import json
 
-    (home / "programs.json").write_text(json.dumps(entries), encoding="utf-8")
+    (home / "units.json").write_text(json.dumps(entries), encoding="utf-8")
 
 
 def _raw(id: str, **kw) -> dict:
@@ -117,7 +117,7 @@ MISSING = object()  # order キー自体が無い
     ],
 )
 def test_load_repairs_bad_order(tmp_path, orders, expected):
-    """旧形式や手編集で order が壊れた programs.json でも、
+    """旧形式や手編集で order が壊れた units.json でも、
     起動に失敗せず順序を修復できること。
     """
     _write_raw(
@@ -135,7 +135,7 @@ def test_load_repairs_bad_order(tmp_path, orders, expected):
     m.reorder([p.id for p in m.list()])
     import json
 
-    saved = json.loads((tmp_path / "programs.json").read_text(encoding="utf-8"))
+    saved = json.loads((tmp_path / "units.json").read_text(encoding="utf-8"))
     assert [d["order"] for d in saved] == [0, 1, 2]
     assert _names(tmp_path) == expected
 
@@ -148,7 +148,7 @@ def _groups_json(home) -> list:
 
 
 def test_old_units_go_to_default_group(tmp_path):
-    """group のない(この仕組みを入れる前の)programs.json や、手で書いた使えない
+    """group のない(この仕組みを入れる前の)units.json や、手で書いた使えない
     group の項目が、起動を止めずに Default グループに入ること。
     """
     _write_raw(
@@ -470,7 +470,7 @@ def test_explicit_cwd_wins(mgr, tmp_path):
 
 
 def test_cwd_kept_only_for_cli(tmp_path):
-    """cwd は CLI 型だけが持ち、カスタム型の programs.json には混ざらないこと。"""
+    """cwd は CLI 型だけが持ち、カスタム型の units.json には混ざらないこと。"""
     cli = UnitIn(id="a", name="a", command="x.exe", cwd=" C:\\w ")
     assert cli.cwd == "C:\\w" and cli.dump()["cwd"] == "C:\\w"
     custom = UnitIn(
@@ -486,7 +486,7 @@ def test_duplicate_id_rejected(tmp_path):
     """同じ id の項目ができてログや状態が混ざるのを防ぐ。手で書かれた大文字の id とも、
     大文字小文字を無視して重複を判定すること(Windows のファイル名と同じ扱い)。
     """
-    (tmp_path / "programs.json").write_text(
+    (tmp_path / "units.json").write_text(
         json.dumps([{"id": "Web", "name": "w", "command": "x"}]), encoding="utf-8"
     )
     m = Manager(tmp_path)
@@ -499,22 +499,22 @@ def test_duplicate_id_rejected(tmp_path):
 
 
 def test_load_accepts_bom(tmp_path):
-    """BOM 付きの UTF-8 で保存された programs.json も読めること。
+    """BOM 付きの UTF-8 で保存された units.json も読めること。
     BOM を付けるエディタで手で編集しただけで、ランチャーが起動しなくなるのを防ぐ。
     """
     text = json.dumps(
         [{"id": "web", "name": "ウェブ", "command": "x"}], ensure_ascii=False
     )
-    (tmp_path / "programs.json").write_text(text, encoding="utf-8-sig")
+    (tmp_path / "units.json").write_text(text, encoding="utf-8-sig")
     m = Manager(tmp_path)
     assert [(p.id, p.name) for p in m.list()] == [("web", "ウェブ")]
 
 
 def test_load_keeps_existing_ids(tmp_path):
-    """書式の制約を入れる前の programs.json(自動生成の id や手で書いた id)が、
+    """書式の制約を入れる前の units.json(自動生成の id や手で書いた id)が、
     そのまま読めて操作できること(既存の利用者の設定を壊さない)。
     """
-    (tmp_path / "programs.json").write_text(
+    (tmp_path / "units.json").write_text(
         json.dumps(
             [
                 {"id": "a1b2c3d4", "name": "old", "command": EXIT0},

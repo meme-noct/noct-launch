@@ -239,13 +239,13 @@ class CustomController:
         self._check_monitor(unit, st)
 
     def _check_monitor(self, unit: Unit, st: CustomState) -> None:
-        """統計のモニタ(統計コマンドの定期実行)を、取れたかどうかに応じて切り替える。
+        """統計のモニタ(メトリクスコマンドの定期実行)を、取れたかどうかに応じて切り替える。
 
         有効になる: ランチャーの起動直後(登録直後)の一定時間内に「実行中」を確認したとき /
           起動・再起動のあと一定時間内に統計が取れたとき(一定時間 = transition_timeout)
         無効になる: 統計が取れない状態が一定時間続いたとき / 停止のあとに統計が
           取れなくなったとき
-        統計が取れた = 統計コマンドが成功して値を読めた。状態コマンドがあるときは、
+        統計が取れた = メトリクスコマンドが成功して値を読めた。状態コマンドがあるときは、
         「実行中」であることも要る(docker stats は止まったコンテナでも 0 で成功するため)。
         """
         c = unit.commands
@@ -253,7 +253,7 @@ class CustomController:
         limit = self.settings.transition_timeout
         now = time.monotonic()
         with st.lock:
-            if not c.stats:
+            if not c.metrics:
                 st.monitor = False
                 return
             if c.status and st.state == "running" and now < st.startup_until:
@@ -264,11 +264,11 @@ class CustomController:
             running = not c.status or st.state == "running"
         cpu = mem = None
         if running:
-            r = self._capture(st, "stats", c.stats)
-            if r is None:  # 前回の統計コマンドがまだ終わっていない
+            r = self._capture(st, "metrics", c.metrics)
+            if r is None:  # 前回のメトリクスコマンドがまだ終わっていない
                 return
             if r[0] == 0:
-                cpu, mem = commands.parse_stats(r[1])
+                cpu, mem = commands.parse_metrics(r[1])
         got = cpu is not None or mem is not None
         with st.lock:
             if got:
@@ -289,8 +289,8 @@ class CustomController:
     def set_monitor(self, unit_id: str, enabled: bool) -> None:
         """統計のモニタを手動で切り替える(画面のチェックボックス)。"""
         unit, st = self._get(unit_id)
-        if not (unit.commands and unit.commands.stats):
-            raise RuntimeError("統計コマンドが設定されていません")
+        if not (unit.commands and unit.commands.metrics):
+            raise RuntimeError("メトリクスコマンドが設定されていません")
         with st.lock:
             st.monitor, st.fail_since, st.stop_pending = enabled, None, False
             if not enabled:
@@ -308,7 +308,7 @@ class CustomController:
                 for p in self._list_units()
                 if p.kind == "custom"
                 and p.commands
-                and (p.commands.status or p.commands.stats)
+                and (p.commands.status or p.commands.metrics)
             ]
             for unit_id in ids:
                 threading.Thread(

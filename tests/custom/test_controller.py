@@ -6,7 +6,7 @@ from dataclasses import replace
 import psutil
 import pytest
 from helpers import (
-    STATS_OK,
+    METRICS_OK,
     custom_unit,
     pyc,
     wait_idle,
@@ -146,13 +146,13 @@ def test_delete_does_not_touch_environment(mgr, env, tmp_path):
     assert not (tmp_path / "stopped.txt").exists()
 
 
-def test_stats_are_parsed_when_monitoring(mgr, env):
-    """モニタが有効なら、統計コマンドの出力から CPU・メモリを表示できること
+def test_metrics_are_parsed_when_monitoring(mgr, env):
+    """モニタが有効なら、メトリクスコマンドの出力から CPU・メモリを表示できること
     (docker stats の単位付きの出力をそのまま使えること)。
     """
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, metrics=pyc(METRICS_OK)))
     mgr.set_monitor(p.id, True)
     wait_until(lambda: mgr.status(p.id).get("cpu") is not None)
     st = mgr.status(p.id)
@@ -171,11 +171,11 @@ def _fresh(mgr, p, **kw):
 
 def test_monitor_is_off_by_default(mgr, env):
     """統計を黙って取り続けない: 起動直後の時間が過ぎたあとに実行中を見つけても、
-    利用者が有効にするまでは、統計コマンドを実行せず表示もしないこと。
+    利用者が有効にするまでは、メトリクスコマンドを実行せず表示もしないこと。
     """
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, metrics=pyc(METRICS_OK)))
     _fresh(mgr, p)
     mgr.custom.check_status(p.id)
     st = mgr.status(p.id)
@@ -188,7 +188,7 @@ def test_monitor_turns_on_when_running_at_startup(mgr, env):
     """
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, metrics=pyc(METRICS_OK)))
     mgr.custom.check_status(p.id)  # 登録直後 = 起動直後の時間内
     assert mgr.status(p.id)["monitor"] is True
     assert mgr.status(p.id)["cpu"] == 12.5
@@ -197,7 +197,7 @@ def test_monitor_turns_on_when_running_at_startup(mgr, env):
 def test_monitor_turns_on_after_start(mgr, env):
     """利用者が起動したあと、統計が取れ始めたら自動で表示し始めること。"""
     _, cmds = env
-    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, metrics=pyc(METRICS_OK)))
     _fresh(mgr, p)
     mgr.start(p.id)
     wait_idle(mgr, p.id)
@@ -207,13 +207,13 @@ def test_monitor_turns_on_after_start(mgr, env):
 
 def test_monitor_turns_off_after_continuous_failure(mgr, env):
     """統計が取れない状態が一定時間続いたら自動で外れ、
-    止まった環境に対して統計コマンドを実行し続けないこと。
+    止まった環境に対してメトリクスコマンドを実行し続けないこと。
     一度取れ損ねただけでは外れないこと。
     """
     mgr.custom.settings = replace(mgr.custom.settings, transition_timeout=0.5)
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_unit(cmds, stats=pyc("import sys; sys.exit(1)")))
+    p = mgr.create(custom_unit(cmds, metrics=pyc("import sys; sys.exit(1)")))
     _fresh(mgr, p, monitor=True)
     mgr.custom.check_status(p.id)
     assert mgr.status(p.id)["monitor"] is True  # まだ外さない
@@ -228,28 +228,28 @@ def test_monitor_turns_off_right_after_stop(mgr, env):
     """
     flag, cmds = env
     flag.touch()
-    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, metrics=pyc(METRICS_OK)))
     _fresh(mgr, p, monitor=True)
     mgr.stop(p.id)
     wait_idle(mgr, p.id)
     assert mgr.status(p.id)["monitor"] is False
 
 
-def test_stopped_environment_does_not_count_as_stats(mgr, env):
-    """止まっているのに統計コマンドが成功する(止まったコンテナでも docker stats は
+def test_stopped_environment_does_not_count_as_metrics(mgr, env):
+    """止まっているのにメトリクスコマンドが成功する(止まったコンテナでも docker stats は
     0 を返す)環境で、モニタが有効にならないこと。
     """
     _, cmds = env  # フラグなし = 停止
-    p = mgr.create(custom_unit(cmds, stats=pyc(STATS_OK)))
+    p = mgr.create(custom_unit(cmds, metrics=pyc(METRICS_OK)))
     _fresh(mgr, p, arm_until=time.monotonic() + 30)
     mgr.custom.check_status(p.id)
     assert mgr.status(p.id)["monitor"] is False
 
 
-def test_monitor_toggle_requires_stats_command(mgr, env):
-    """統計コマンドのない項目のモニタを切り替える操作を、拒否すること。"""
+def test_monitor_toggle_requires_metrics_command(mgr, env):
+    """メトリクスコマンドのない項目のモニタを切り替える操作を、拒否すること。"""
     p = mgr.create(custom_unit(env[1]))
-    with pytest.raises(RuntimeError, match="統計コマンド"):
+    with pytest.raises(RuntimeError, match="メトリクスコマンド"):
         mgr.set_monitor(p.id, True)
 
 
@@ -396,10 +396,10 @@ def test_restart_without_status_skips_stop_confirmation(mgr, env):
 
 
 def test_monitor_without_status_is_manual(mgr, env):
-    """状態コマンドがなく統計コマンドだけの項目(監視だけの用途)でも、
+    """状態コマンドがなくメトリクスコマンドだけの項目(監視だけの用途)でも、
     手でチェックを入れれば統計が表示されること。
     """
-    p = mgr.create(custom_unit({"stats": pyc(STATS_OK)}, id="m"))
+    p = mgr.create(custom_unit({"metrics": pyc(METRICS_OK)}, id="m"))
     assert mgr.status(p.id)["state"] == "none"
     mgr.set_monitor(p.id, True)
     st = wait_until(lambda: (s := mgr.status(p.id)).get("cpu") is not None and s)

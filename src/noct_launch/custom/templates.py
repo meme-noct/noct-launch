@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 from ..core.files import TOML_ERRORS, read_toml, write_if_missing
+from ..core.migrate import RENAMED_COMMAND_KEYS
 from ..core.models import COMMAND_KEYS
 
 DEFAULT_FILE = Path(__file__).parent / "default_templates.toml"
@@ -118,7 +119,13 @@ def _commands(raw: object, where: str, warnings: list[str]) -> dict[str, str] | 
         return None
     cmds: dict[str, str] = {}
     for key, v in raw.items():
-        if key not in COMMAND_KEYS:
+        if key in RENAMED_COMMAND_KEYS:
+            # 利用者が書くファイルなので読み替えず、書き換えを促す
+            warnings.append(
+                f"{where}: コマンド {key} は {RENAMED_COMMAND_KEYS[key]} に改名されました。"
+                f"キーを {RENAMED_COMMAND_KEYS[key]} に書き換えてください(この値は無視します)"
+            )
+        elif key not in COMMAND_KEYS:
             warnings.append(f"{where}: 未知のコマンド {key} は無視します")
         elif not isinstance(v, str):
             warnings.append(f"{where}: コマンド {key} は文字列にしてください")

@@ -21,8 +21,8 @@ from noct_launch.custom import commands
         ("", (None, None)),
     ],
 )
-def test_parse_stats(text, expected):
-    """統計コマンドの取り決め(1行目の JSON、cpu は %・mem はバイト、単位付き文字列も可)
+def test_parse_metrics(text, expected):
+    """メトリクスコマンドの取り決め(1行目の JSON、cpu は %・mem はバイト、単位付き文字列も可)
     どおりに読み、壊れた出力でも落ちないこと。
     """
-    assert commands.parse_stats(text) == expected
+    assert commands.parse_metrics(text) == expected

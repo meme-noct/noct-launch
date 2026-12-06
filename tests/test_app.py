@@ -361,7 +361,7 @@ def test_custom_program_via_api(client):
     qid = q.json()["id"]
     assert client.post(f"/api/units/{qid}/stop").status_code == 409
     assert client.post(f"/api/units/{qid}/restart").status_code == 409
-    # モニタは統計コマンドがないと切り替えられない
+    # モニタはメトリクスコマンドがないと切り替えられない
     r = client.put(f"/api/units/{qid}/monitor", json={"enabled": True})
     assert r.status_code == 409
     # カスタム型にフォルダを開く操作はない
