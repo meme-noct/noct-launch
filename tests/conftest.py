@@ -13,7 +13,7 @@ from noct_launch.custom import controller
 
 @pytest.fixture(autouse=True)
 def _short_stop_timeout(monkeypatch):
-    """停止待ちの30秒を縮める。CTRL_BREAK が届かない・無視するプログラムがあると、
+    """停止待ちの30秒を縮める。CTRL_BREAK が届かない・無視する子プロセスがあると、
     停止テストのたびに 30 秒待たされてテスト全体が極端に遅くなるのを防ぐ。
     """
     monkeypatch.setattr(manager, "STOP_TIMEOUT", 0.5)

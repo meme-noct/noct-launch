@@ -6,7 +6,7 @@ import time
 
 from noct_launch.core.models import Commands, UnitIn
 
-# ---- CLI のプログラムとして使うコマンド ----------------------------------
+# ---- CLI 型ユニットのコマンドとして使うもの ----------------------------------
 
 
 PY = f'"{sys.executable}"'

@@ -1,4 +1,4 @@
-"""アプリ全体の設定(settings.toml)の読み込みと、雛形の生成。
+"""ランチャー設定(settings.toml)の読み込みと、雛形の生成。
 
 形式は公開仕様として docs/settings.md に書いてある。変えるときはドキュメントも直すこと。
 """
@@ -21,13 +21,13 @@ class Settings:
 
     # 起動・停止・再起動のコマンドのタイムアウト。UAC の承認待ちも含む
     op_timeout: float = 180.0
-    # 状態・統計・ログのコマンドのタイムアウト
+    # 状態・メトリクス・ログのコマンドのタイムアウト
     check_timeout: float = 10.0
-    # 状態・統計を取得する間隔。PowerShell や wsl.exe は起動が重い
+    # 状態・メトリクスを取得する間隔。PowerShell や wsl.exe は起動が重い
     check_interval: float = 5.0
     # 起動・停止コマンドが終わったあと、状態が目的の状態になるまで「起動中」
     # 「停止中」と表示し続ける上限。VM は ps1 が終わってから ssh が通るまでに時間がかかる。
-    # 統計のモニタを自動で切り替えるときの「一定時間」にも使う(CustomState の monitor 参照)
+    # メトリクスのモニタを自動で切り替えるときの「一定時間」にも使う(CustomState の monitor 参照)
     transition_timeout: float = 60.0
 
 
@@ -49,11 +49,11 @@ def settings_template() -> str:
 [custom]
 # 起動・停止・再起動コマンドのタイムアウト(UAC の承認待ちを含む)
 # op_timeout = {d.op_timeout:g}
-# 状態・統計・ログコマンドのタイムアウト
+# 状態・メトリクス・ログコマンドのタイムアウト
 # check_timeout = {d.check_timeout:g}
-# 状態・統計を取得する間隔
+# 状態・メトリクスを取得する間隔
 # check_interval = {d.check_interval:g}
-# 操作の直後に「起動中」「停止中」と表示し続ける上限(統計のモニタの自動切り替えの時間にも使う)
+# 操作の直後に「起動中」「停止中」と表示し続ける上限(メトリクスのモニタの自動切り替えの時間にも使う)
 # transition_timeout = {d.transition_timeout:g}
 """
 

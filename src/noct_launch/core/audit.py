@@ -1,8 +1,8 @@
-"""監査ログ: 利用者の操作の記録(data/operations.log)と、弾いたアクセスの記録(data/denied.log)。
+"""監査ログ: 操作ログ(data/operations.log)と拒否ログ(data/denied.log)。
 
 共通の親 AuditLog が、ファイルへの書き込み(日時付きの1行・ローテーション・
 書けなくても例外を出さない)を受け持ち、子が1行の書式を決める。
-- OperationLog: 項目の追加・編集・削除と、起動・停止・再起動・ターミナルを開く操作。
+- OperationLog: ユニットの追加・編集・削除と、起動・停止・再起動・ターミナルを開く操作。
   エクスプローラーを開く・URL を開く操作は記録しない。
 - DeniedLog: Host / Origin / トークンのチェックで弾いたリクエスト。
 
@@ -23,7 +23,7 @@ from pathlib import Path
 import psutil
 
 # 1行は100バイト程度なので、1MB × 4世代でも数万件分になる。
-# 設定項目にはしない(利用者が調整する必要のある量ではないため)
+# ランチャー設定にはしない(利用者が調整する必要のある量ではないため)
 MAX_BYTES = 1024 * 1024
 BACKUP_COUNT = 3
 
@@ -112,7 +112,7 @@ class AuditLog:
 
 
 class OperationLog(AuditLog):
-    """利用者の操作の記録(data/operations.log)。"""
+    """操作ログ(data/operations.log)。利用者の操作の記録。"""
 
     def record(
         self,
@@ -137,7 +137,7 @@ _DENIED_MAX_KEYS = 1000
 
 
 class DeniedLog(AuditLog):
-    """不正なアクセスとして弾いたリクエストの記録(data/denied.log)。
+    """拒否ログ(data/denied.log)。不正なアクセスとして弾いたリクエストの記録。
 
     トークンを書かないよう、URL はクエリを除いたパスだけを受け取る。
     ブラウザの古いタブがランチャーの再起動後も2秒ごとに 401 を起こすので、

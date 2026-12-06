@@ -45,7 +45,7 @@ def write_marker(log: BinaryIO, text: str) -> None:
 
 
 class LogStore:
-    """logs/ 以下の、項目ごとのログファイル。"""
+    """logs/ 以下の、ユニットログのファイル。"""
 
     def __init__(self, log_dir: Path) -> None:
         self.dir = log_dir
@@ -88,7 +88,7 @@ class LogStore:
         """保存期間(LOG_RETENTION_DAYS)を過ぎたログを削除する。
 
         最終更新時刻で判定する。各ファイルの最後の書き込みが基準になり、
-        削除済みプログラムのログも同じ基準で消える。実行中の子が開いているファイルは
+        削除済みユニットのログも同じ基準で消える。実行中の子が開いているファイルは
         削除に失敗するので、そのまま残る。
         """
         limit = time.time() - LOG_RETENTION_DAYS * 86400

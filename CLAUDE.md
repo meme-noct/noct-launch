@@ -25,7 +25,7 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
 詳細と理由は `docs/design.md`。
 
 - 意図的に範囲外: 異常終了時の自動再起動 / Windows ログオン時の自動起動。
-- ランチャーを終了しても(強制終了でも)、管理下のプログラムは止めない。子は Job Object に入れず、PID と作成時刻を `runs.json` に保存して、次の起動時に作成時刻まで一致したものだけに再接続する。
+- ランチャーを終了しても(強制終了でも)、管理下のユニットは止めない。子は Job Object に入れず、PID と作成時刻を `runs.json` に保存して、次の起動時に作成時刻まで一致したものだけに再接続する。
 - セキュリティ: `127.0.0.1` のみにバインドし、Host / Origin のチェックと起動ごとのトークン認証を外さない。任意のコマンドを実行できるアプリなので。
 - `command` は1つの文字列のまま `Popen` に渡す(シェルは使わない)。
 
@@ -62,16 +62,16 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
     - `main.js`: DOM の配線と描画。`/api/units` を2秒ごとにポーリングする。
     - `ui.js`: DOM に触らないロジック(ボタンの可否、カードの HTML、テンプレートの展開など)。テストはここに寄せる。
 - `core/`
-  - `manager.py`: 中核。項目の保存・読み込み(`units.json`)、`runs.json` による再接続、CLI のプロセスの起動・停止と CPU・メモリの計測、種類(CLI / カスタム型)ごとの処理の振り分け。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中のプログラムを2秒ごとに計測する。
+  - `manager.py`: 中核。ユニット設定の保存・読み込み(`units.json`)、`runs.json` による再接続、CLI のプロセスの起動・停止と CPU・メモリの計測、種類(CLI / カスタム型)ごとの処理の振り分け。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が実行中の CLI 型ユニットを2秒ごとに計測する。
   - `models.py`: ユニット設定の型(`Unit` / `UnitIn` / `Commands`)と ID の検証。
   - `logs.py`: ログファイル(`logs/`)の置き場所・一覧・掃除・改名・末尾の読み出し、見出し行(`=====`)の書き込みと、表示用のデコード(UTF-8 / OEM コードページの混在、ANSI の除去)。
   - `settings.py`: `settings.toml` の読み込みと雛形の生成(形式は公開仕様として `docs/settings.md`)。
-  - `audit.py`: 利用者の操作の記録(`operations.log`)と、弾いたアクセスの記録(`denied.log`)。どちらもローテーションあり。`app.py` から使う。
+  - `audit.py`: 操作ログ(`operations.log`)と拒否ログ(`denied.log`)。どちらもローテーションあり。`app.py` から使う。
   - `migrate.py`: 旧形式のデータの移行(`programs.json` → `units.json`、`stats` → `metrics`)。互換のための処理はここに集める。
   - `files.py`: data/ 以下の設定ファイルの読み書きの定型(BOM 付きの読み込み、雛形の作成、JSON の安全な保存)。
 - `custom/`: カスタム型。コマンドの取り決めは公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
-  - `controller.py`: 操作(起動・停止・再起動をスレッドで実行)、状態の取得、統計のモニタ。`Manager.custom` から使う。`loop` が(既定で)5秒ごとに状態コマンドを実行する。
-  - `commands.py`: コマンドの実行とタイムアウト、統計の解釈、実行時の状態 `CustomState`。
+  - `controller.py`: 操作(起動・停止・再起動をスレッドで実行)、状態の取得、メトリクスのモニタ。`Manager.custom` から使う。`loop` が(既定で)5秒ごとに状態コマンドを実行する。
+  - `commands.py`: コマンドの実行とタイムアウト、メトリクスの解釈、実行時の状態 `CustomState`。
   - `templates.py`: テンプレートの読み込み(既定の `default_templates.toml` + 利用者のファイルを id 単位で合わせる)。`/api/templates` が編集画面を開くたびに呼ぶ。placeholder の置換と pattern の検証はブラウザ側(`index.html`)。
 - `win/`
   - `winproc.py`: ctypes による Windows のプロセス操作。再接続したプロセスを Popen と同じ形で扱う `AttachedProcess` と、別コンソールの子に CTRL_BREAK を送る補助プロセス(このファイル自体をスクリプトとして実行するので、標準ライブラリ以外を import しない)。

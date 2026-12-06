@@ -90,7 +90,7 @@ async def lifespan(app: FastAPI):
     for loop in (manager.sampler_loop, manager.custom_loop):
         threading.Thread(target=loop, daemon=True).start()
     yield
-    # 管理下のプログラムは止めない(次の起動で runs.json から再接続する)
+    # 管理下のユニットは止めない(次の起動で runs.json から再接続する)
     manager.close()
     audit.close()
     denied.close()
@@ -218,7 +218,7 @@ def _http_errors(not_found: str = "unknown unit"):
 
 
 def _audited(request: Request, action: str, unit_id: str, fn, detail: str = ""):
-    """fn() を実行し、成功・失敗を操作の記録(operations.log)に残す。
+    """fn() を実行し、成功・失敗を操作ログ(operations.log)に残す。
 
     接続元は request から取る。失敗した場合は、例外をそのまま投げ直す。
     """
@@ -238,7 +238,7 @@ def _audited(request: Request, action: str, unit_id: str, fn, detail: str = ""):
 
 
 def _guard(fn, unit_id: str):
-    """起動・停止などの操作を実行して、操作後の項目を返す。"""
+    """起動・停止などの操作を実行して、操作後のユニットを返す。"""
     with _http_errors():
         try:
             fn(unit_id)
@@ -248,10 +248,10 @@ def _guard(fn, unit_id: str):
 
 
 def _audited_guard(request: Request, action: str, fn, unit_id: str):
-    """_guard に操作の記録を付けたもの。
+    """_guard に操作ログへの記録を付けたもの。
 
     カスタム型の起動・停止・再起動は裏で実行されるので、記録されるのは
-    「受け付けたか」まで(結果はその項目のログに残る)。
+    「受け付けたか」まで(結果はそのユニットのユニットログに残る)。
     """
     return _guard(lambda p: _audited(request, action, p, lambda: fn(p)), unit_id)
 
@@ -297,7 +297,7 @@ def create_unit(body: UnitIn, request: Request):
 
 class OrderIn(BaseModel):
     ids: list[str]
-    # 別のグループへ移した項目(id → グループ名)。ドラッグでの移動に使う
+    # 別のグループへ移したユニット(id → グループ名)。ドラッグでの移動に使う
     groups: dict[str, str] = {}
 
     @field_validator("groups")
@@ -315,7 +315,7 @@ def reorder_units(body: OrderIn):
 
 # ---- グループ ------------------------------------------------------------
 # グループ名には "/" なども使えるので、URL のパスには入れず本文で受け取る。
-# 並べ替えと同じく、操作の記録(operations.log)の対象外(即時実行される外部コマンドがなく、将来的に実行される外部コマンドにも影響しない為)
+# 並べ替えと同じく、操作ログ(operations.log)の対象外(即時実行される外部コマンドがなく、将来的に実行される外部コマンドにも影響しない為)
 
 
 class GroupIn(BaseModel):
@@ -367,7 +367,7 @@ def rename_group(body: GroupRenameIn):
 
 @app.post("/api/groups/delete")
 def delete_group(body: GroupIn):
-    with _http_errors("unknown group"):  # 未知は 404、Default・項目が残れば 409
+    with _http_errors("unknown group"):  # 未知は 404、Default・ユニットが残れば 409
         manager.delete_group(body.name)
     return manager.groups()
 
@@ -409,7 +409,7 @@ class MonitorIn(BaseModel):
 
 @app.put("/api/units/{unit_id}/monitor")
 def set_monitor(unit_id: str, body: MonitorIn):
-    """統計のモニタ(カスタム型)の有効・無効を切り替える。"""
+    """メトリクスのモニタ(カスタム型)の有効・無効を切り替える。"""
     with _http_errors():
         manager.set_monitor(unit_id, body.enabled)
     return _view(unit_id)
@@ -417,7 +417,7 @@ def set_monitor(unit_id: str, body: MonitorIn):
 
 @app.post("/api/units/{unit_id}/open-explorer")
 def open_explorer(unit_id: str):
-    return _guard(manager.open_explorer, unit_id)  # 記録しない(操作の記録の対象外)
+    return _guard(manager.open_explorer, unit_id)  # 記録しない(操作ログの対象外)
 
 
 @app.post("/api/units/{unit_id}/open-terminal")

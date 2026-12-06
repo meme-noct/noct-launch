@@ -1,4 +1,4 @@
-"""項目の定義(core/models.py)のテスト: id の書式、必須のコマンド、units.json の形式。"""
+"""ユニット設定の型(core/models.py)のテスト: id の書式、必須のコマンド、units.json の形式。"""
 
 import json
 
@@ -58,15 +58,15 @@ def test_invalid_ids_rejected(bad):
     ],
 )
 def test_required_commands(body):
-    """CLI のコマンド、またはカスタム型のコマンド(どれか1つ)が何もない定義を、
-    何もできない項目として保存させないこと。
+    """CLI のコマンド、またはカスタム型のコマンド(どれか1つ)が何もないユニット設定を、
+    何もできないユニットとして保存させないこと。
     """
     with pytest.raises(ValidationError):
         UnitIn(id="a", **body)  # id があっても、コマンドがないことで弾かれる
 
 
 def test_any_single_command_is_enough(mgr):
-    """監視だけ・ssh を開くだけの項目のように、コマンドが1つだけの項目も登録できること。"""
+    """監視だけ・ssh を開くだけのユニットのように、コマンドが1つだけのユニットも登録できること。"""
     for key in ("start", "metrics", "terminal", "status", "log"):
         assert mgr.create(
             UnitIn(id=key, name=key, kind="custom", commands=Commands(**{key: "x"}))
@@ -74,7 +74,7 @@ def test_any_single_command_is_enough(mgr):
 
 
 def test_group_defaults_and_is_trimmed():
-    """グループを指定しない項目は Default に入り、前後の空白は除いて保存すること。
+    """グループを指定しないユニットは Default に入り、前後の空白は除いて保存すること。
     空白の有無だけが違う名前のグループが別々にできるのを防ぐ。
     """
     assert unit(SLEEPER).group == "Default"
@@ -91,7 +91,7 @@ def test_invalid_group_rejected(bad):
 
 
 def test_units_json_format(tmp_path, env):
-    """kind のない旧形式は CLI として読め、保存時には種類に関係しない項目を書かないこと
+    """kind のない旧形式は CLI として読め、保存時には種類に関係しないフィールドを書かないこと
     (docs/custom-commands.md の units.json の形式)。
     """
     (tmp_path / "units.json").write_text(

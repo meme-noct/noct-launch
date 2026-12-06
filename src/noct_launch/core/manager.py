@@ -1,7 +1,7 @@
-"""項目の保存、CLI のプロセスの起動・停止・計測、種類ごとの処理の振り分け。
+"""ユニット設定の保存、CLI 型のプロセスの起動・停止・計測、種類ごとの処理の振り分け。
 
 カスタム型の操作・状態は custom.controller、ログファイルは core.logs、
-項目の定義は core.models にある。
+ユニット設定の型は core.models にある。
 """
 
 from __future__ import annotations
@@ -83,9 +83,9 @@ class Manager:
         self.units_file = self.home / "units.json"
         # 旧形式(programs.json)からの移行。読み込みより前に行う
         migrate.migrate_units_file(self.units_file)
-        # グループの並び順(空のグループも含む)。項目の所属は units.json の group
+        # グループの並び順(空のグループも含む)。ユニットの所属は units.json の group
         self.groups_file = self.home / "groups.json"
-        # 実行中のプログラムの記録。ランチャーを起動し直したときの再接続に使う
+        # 実行情報。ランチャーを起動し直したときの再接続に使う
         self.runs_file = self.home / "runs.json"
         self.logs = LogStore(self.home / "logs")
         self.logs.purge()
@@ -94,7 +94,7 @@ class Manager:
         self._groups: list[str] = []
         self._runs: dict[str, Run] = {}
         self._stop_evt = threading.Event()
-        # アプリ全体の設定。起動時に1回だけ読む(変えたら再起動が必要)
+        # ランチャー設定。起動時に1回だけ読む(変えたら再起動が必要)
         # ファイルがなければ、既定値をコメントで書いた雛形を作る
         ensure_settings_file(self.home / "settings.toml")
         # カスタム型の実行時の状態
@@ -133,10 +133,10 @@ class Manager:
             p.order = i
 
     def _load_groups(self) -> None:
-        """groups.json を読み、項目の group と食い違わないように補う。
+        """groups.json を読み、ユニットの group と食い違わないように補う。
 
         無い・壊れている・手で書き換えられた場合も起動は止めない。使えない名前と
-        重複は捨て、項目が使っているのに一覧に無いグループと Default は末尾に足す
+        重複は捨て、ユニットが使っているのに一覧に無いグループと Default は末尾に足す
         (ファイルへは次に保存するときに書く)。
         """
         try:
@@ -156,7 +156,7 @@ class Manager:
         self._sync_groups()
 
     def _sync_groups(self) -> None:
-        """項目が使っているグループと Default を、グループの一覧の末尾に補う。"""
+        """ユニットが使っているグループと Default を、グループの一覧の末尾に補う。"""
         for g in [DEFAULT_GROUP, *(p.group for p in self._units.values())]:
             if g not in self._groups:
                 self._groups.append(g)
@@ -168,12 +168,12 @@ class Manager:
         write_json(self.units_file, data)
         write_json(self.groups_file, self._groups)
 
-    # ---- runs (再接続用の記録) ----------------------------------------
+    # ---- runs (再接続用の実行情報) ----------------------------------------
     def _load_runs(self) -> None:
-        """前回の起動から動き続けているプログラムを、再び管理下に置く。
+        """前回の起動から動き続けている CLI 型ユニットのプロセスを、再び管理下に置く。
 
         PID は使い回されるので、プロセス作成時刻も一致したものだけを本人とみなす。
-        記録が壊れていても起動は止めない(再接続できないだけ)。
+        実行情報が壊れていても起動は止めない(再接続できないだけ)。
         """
         try:
             data = json.loads(self.runs_file.read_text(encoding="utf-8"))
@@ -197,7 +197,7 @@ class Manager:
                     continue
                 if run:
                     self._runs[unit_id] = run
-            self._save_runs()  # 再接続できなかった記録を消す
+            self._save_runs()  # 再接続できなかった実行情報を消す
 
     @staticmethod
     def _reattach(os_pid: int, create_time: float, started_at: float) -> Run | None:
@@ -285,12 +285,12 @@ class Manager:
             return p
 
     def _rekey(self, old_id: str, p: Unit) -> None:
-        """old_id の項目を、表示順を保ったまま p(新しい id)に付け替えて保存する。"""
+        """old_id のユニットを、表示順を保ったまま p(新しい id)に付け替えて保存する。"""
         self._units = {
             (p.id if k == old_id else k): (p if k == old_id else v)
             for k, v in self._units.items()
         }
-        # 停止済みの記録(終了コードの表示)やカスタム型の状態も引き継ぐ
+        # 停止済みの実行情報(終了コードの表示)やカスタム型の状態も引き継ぐ
         if old_id in self._runs:
             self._runs[p.id] = self._runs.pop(old_id)
         self.custom.rename(old_id, p.id)
@@ -329,7 +329,7 @@ class Manager:
             raise RuntimeError(msg)
 
     def reorder(self, ids: list[str], groups: dict[str, str] | None = None) -> None:
-        """ids の順に並べ替え、groups(id → グループ名)の項目を別のグループへ移す。
+        """ids の順に並べ替え、groups(id → グループ名)のユニットを別のグループへ移す。
 
         未知の id・重複は無視し、含まれないものは元の順で後ろに回す。グループの一覧に
         無いグループへ移した場合は、一覧の末尾に足す。表示はグループごとに分けて、
@@ -370,7 +370,7 @@ class Manager:
             self._save()
 
     def rename_group(self, name: str, new_name: str) -> None:
-        """グループの名前を変え、所属する項目の group も書き換える。
+        """グループの名前を変え、所属するユニットの group も書き換える。
 
         Default は変えられない。既にある名前にはできない(統合はしない)。
         """
@@ -387,13 +387,13 @@ class Manager:
             self._save()
 
     def delete_group(self, name: str) -> None:
-        """空のグループを消す。Default と、項目が残っているグループは消せない。"""
+        """空のグループを消す。Default と、ユニットが残っているグループは消せない。"""
         with self._lock:
             self._check_group_editable(name, "削除")
             if any(p.group == name for p in self._units.values()):
                 raise RuntimeError(
-                    f"グループ「{name}」には項目が残っています。"
-                    "項目を別のグループへ移すか削除してから、もう一度削除してください"
+                    f"グループ「{name}」にはユニットが残っています。"
+                    "ユニットを別のグループへ移すか削除してから、もう一度削除してください"
                 )
             self._groups.remove(name)
             self._save()
@@ -497,7 +497,7 @@ class Manager:
         if not run:
             return
         run.stopping = True
-        # シグナルを送る「前」にツリー全体を記録しておく。送った後だと親が先に終了し、
+        # シグナルを送る「前」にツリー全体を控えておく。送った後だと親が先に終了し、
         # 孤児になった孫プロセスを children() で辿れず取りこぼす。
         victims = tree(run.proc.pid)
         if run.proc.poll() is None:
@@ -528,13 +528,13 @@ class Manager:
             self.stop(unit_id)
 
     def close(self) -> None:
-        """ランチャーの終了処理。計測スレッドを止めるだけで、プログラムには触れない。"""
+        """ランチャーの終了処理。計測スレッドを止めるだけで、ユニットには触れない。"""
         self._stop_evt.set()
 
     def set_monitor(self, unit_id: str, enabled: bool) -> None:
-        """統計のモニタ(カスタム型)を手動で切り替える(画面のチェックボックス)。"""
+        """メトリクスのモニタ(カスタム型)を手動で切り替える(画面のチェックボックス)。"""
         if self.get(unit_id).kind != "custom":
-            raise RuntimeError("カスタム型の項目だけに使えます")
+            raise RuntimeError("カスタム型のユニットだけに使えます")
         self.custom.set_monitor(unit_id, enabled)
 
     def custom_loop(self) -> None:
@@ -617,7 +617,7 @@ class Manager:
 
     def open_explorer(self, unit_id: str) -> None:
         if self.get(unit_id).kind == "custom":
-            raise RuntimeError("カスタム型の項目では、フォルダを開けません")
+            raise RuntimeError("カスタム型のユニットでは、フォルダを開けません")
         d = self._workdir(unit_id)
         before = foreground.snapshot(_EXPLORER_CLASSES)
         # Job Object には入れない(ランチャー終了後もウィンドウを残す)

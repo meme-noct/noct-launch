@@ -61,7 +61,7 @@ export function cardHtml(p) {
   const { canStart, canStop, canRestart, noStart, noStop, noRestart } = availability(p);
   const cpuMem = (p.cpu !== undefined ? `<span>CPU <b>${p.cpu.toFixed(1)}%</b> ${spark(p.cpu_hist, 5)}</span>` : '')
     + (p.mem !== undefined ? `<span>MEM <b>${fmtMem(p.mem)}</b> ${spark(p.mem_hist)}</span>` : '');
-  // メトリクスコマンドがあれば、行の先頭にモニタのチェックボックスを出す(統計を定期的に取るか)
+  // メトリクスコマンドがあれば、行の先頭にモニタのチェックボックスを出す(メトリクスを定期的に取るか)
   const monitorBox = custom && c.metrics
     ? `<label class="inline" title="有効にするとメトリクスコマンドを定期的に実行します。取得できない状態が続くと自動で外れます"><input type="checkbox" data-a="monitor" ${p.monitor ? 'checked' : ''}> モニタ</label>` : '';
   const metrics = custom ? (monitorBox + cpuMem)
@@ -84,7 +84,7 @@ export function cardHtml(p) {
       ${!custom ? '<button data-a="open-terminal" title="作業フォルダでターミナルを開く">&gt;_</button>'
         : c.terminal ? '<button data-a="open-terminal" title="ターミナルコマンドを実行する">&gt;_</button>' : ''}
       <button data-a="edit">編集</button>
-      <button data-a="copy" title="この設定をもとに新しい項目を追加する">複製</button>
+      <button data-a="copy" title="この設定をもとに新しいユニットを追加する">複製</button>
       <button data-a="del">削除</button>
     </div>
     ${metrics ? `<div class="metrics">${metrics}</div>` : ''}
@@ -100,31 +100,31 @@ export function idFromName(name) {
     .replace(/[^a-z0-9_-]/g, '').replace(/^-+/, '').slice(0, 32);
 }
 
-// 複製した項目の名前の初期値(一覧で元と見分けるため。保存前に利用者が直せる)
+// 複製したユニットの名前の初期値(一覧で元と見分けるため。保存前に利用者が直せる)
 export function copyName(name) {
   return `${name} のコピー`;
 }
 
 // ---- グループ ----
-// 項目の group にグループ名を持つ。グループの並び順と空のグループはサーバーの /api/groups。
-// Default は未設定の項目の受け皿で、名前の変更・削除はできない(サーバーも拒否する)
+// ユニットの group にグループ名を持つ。グループの並び順と空のグループはサーバーの /api/groups。
+// Default はグループが未設定のユニットの受け皿で、名前の変更・削除はできない(サーバーも拒否する)
 export const DEFAULT_GROUP = 'Default';
 export const groupOf = p => p.group || DEFAULT_GROUP;
 
-// 一覧に出すグループと、それぞれの項目(units の順)。groups はサーバーのグループの並び。
-// 項目が使っているのに groups に無いグループ(取得の行き違い)は末尾に足す。
-// 空のグループ(Default を含む)も出す。ドラッグで項目を移す先として見出しが要るため
+// 一覧に出すグループと、それぞれのユニット(units の順)。groups はサーバーのグループの並び。
+// ユニットが使っているのに groups に無いグループ(取得の行き違い)は末尾に足す。
+// 空のグループ(Default を含む)も出す。ドラッグでユニットを移す先として見出しが要るため
 export function groupView(units, groups) {
   const names = [...groups];
   for (const p of units) if (!names.includes(groupOf(p))) names.push(groupOf(p));
   return names.map(name => ({ name, items: units.filter(p => groupOf(p) === name) }));
 }
 
-// グループ1つ分(見出しと項目)。閉じているグループは項目を描かない
+// グループ1つ分(見出しとユニット)。閉じているグループはユニットを描かない
 function groupHtml(g, i, n, collapsed) {
   const closed = collapsed.has(g.name), def = g.name === DEFAULT_GROUP;
   const body = g.items.map(cardHtml).join('')
-    || '<div class="group-empty">項目はありません(カードの「⠿」をここへドラッグすると移動できます)</div>';
+    || '<div class="group-empty">ユニットはありません(カードの「⠿」をここへドラッグすると移動できます)</div>';
   return `<section class="group" data-group="${esc(g.name)}">
     <div class="group-head">
       <button class="toggle" data-g="toggle" aria-expanded="${!closed}" title="${closed ? '開く' : '閉じる'}"><span class="arrow">${closed ? '▸' : '▾'}</span> <span class="group-name">${esc(g.name)}</span> <span class="group-count">${g.items.length}</span></button>
@@ -132,7 +132,7 @@ function groupHtml(g, i, n, collapsed) {
         <button data-g="up" ${i === 0 ? 'disabled' : ''} title="グループを上へ">↑</button>
         <button data-g="down" ${i === n - 1 ? 'disabled' : ''} title="グループを下へ">↓</button>
         ${def ? '' : `<button data-g="rename">名前変更</button>
-        <button data-g="del" ${g.items.length ? 'disabled title="項目が残っているグループは削除できません"' : ''}>削除</button>`}
+        <button data-g="del" ${g.items.length ? 'disabled title="ユニットが残っているグループは削除できません"' : ''}>削除</button>`}
       </span>
     </div>
     ${closed ? '' : `<div class="group-body">${body}</div>`}
@@ -142,7 +142,7 @@ function groupHtml(g, i, n, collapsed) {
 // 一覧全体。collapsed は閉じているグループの名前の Set
 export function listHtml(units, groups = [DEFAULT_GROUP], collapsed = new Set()) {
   const view = groupView(units, groups);
-  const empty = units.length ? '' : '<p style="color:var(--mu)">プログラムが未登録です。「＋ 追加」から登録してください。</p>';
+  const empty = units.length ? '' : '<p style="color:var(--mu)">ユニットが未登録です。「＋ 追加」から登録してください。</p>';
   return empty + view.map((g, i) => groupHtml(g, i, view.length, collapsed)).join('');
 }
 
@@ -156,7 +156,7 @@ export function moveGroup(names, name, delta) {
   return out;
 }
 
-// ドラッグで落としたときの、新しい並び(ids)と所属が変わる項目(groups: id → グループ名)。
+// ドラッグで落としたときの、新しい並び(ids)と所属が変わるユニット(groups: id → グループ名)。
 // target は { id, after }(カードの前・後ろ)か { group }(グループの見出し・空のグループ = 末尾へ)。
 // 何も変わらなければ null
 export function dropMove(units, from, target) {

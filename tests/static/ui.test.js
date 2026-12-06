@@ -37,7 +37,7 @@ describe('availability', () => {
   });
 
   test('状態コマンドなし(state が none)なら状態による制限はない', () => {
-    // 状態が分からない項目でも、起動・停止の両方を使えるようにする(手動で管理する運用)
+    // 状態が分からないユニットでも、起動・停止の両方を使えるようにする(手動で管理する運用)
     const a = availability(custom('none', ALL));
     assert.equal(a.canStart && a.canStop && a.canRestart, true);
   });
@@ -77,7 +77,7 @@ describe('cardHtml / listHtml', () => {
   });
 
   test('カスタム型はメトリクスコマンドがあるときだけモニタのチェックボックスを出す', () => {
-    // メトリクスコマンドのない項目でモニタを有効にしても、何も取れない
+    // メトリクスコマンドのないユニットでモニタを有効にしても、何も取れない
     assert.match(cardHtml(custom('running', { metrics: 'x' })), /data-a="monitor"/);
     assert.doesNotMatch(cardHtml(custom('running', ALL)), /data-a="monitor"/);
   });
@@ -87,7 +87,7 @@ describe('cardHtml / listHtml', () => {
     assert.doesNotMatch(cardHtml(custom('none', ALL)), /class="badge/);
   });
 
-  test('項目がなければ登録を促す案内を出す', () => {
+  test('ユニットがなければ登録を促す案内を出す', () => {
     // 初回起動時に空の画面だけが出て、何をすればよいか分からなくならないように
     assert.match(listHtml([]), /「＋ 追加」から登録/);
   });
@@ -141,7 +141,7 @@ describe('expandTemplate', () => {
 
 describe('renameCheck', () => {
   test('実行中・操作中と分かる状態では ID を変更させない', () => {
-    // 実行中の子がログファイルを開いたままなので、改名すると記録が食い違う(サーバーも拒否する)
+    // 実行中の子がログファイルを開いたままなので、改名するとユニットログが食い違う(サーバーも拒否する)
     for (const s of ['running', 'starting', 'stopping', 'restarting']) {
       assert.equal(renameCheck(custom(s)).blocked, true, s);
     }
@@ -150,7 +150,7 @@ describe('renameCheck', () => {
   });
 
   test('状態が分からないカスタム型は、拒否せず確認で注意を促す', () => {
-    // 実行中かどうか確かめられない項目の ID を、二度と変えられなくしないように
+    // 実行中かどうか確かめられないユニットの ID を、二度と変えられなくしないように
     for (const s of ['unknown', 'none']) {
       assert.deepEqual(renameCheck(custom(s)), { blocked: false, unsure: true });
     }
@@ -160,7 +160,7 @@ describe('renameCheck', () => {
 
 describe('複製', () => {
   test('カードに複製ボタンがあり、複製の名前は元と区別できる', () => {
-    // 複製した項目が一覧で元と同じ名前になり、どちらか分からなくなるのを防ぐ
+    // 複製したユニットが一覧で元と同じ名前になり、どちらか分からなくなるのを防ぐ
     assert.match(cardHtml(cli('stopped')), /data-a="copy"/);
     assert.notEqual(copyName('App'), 'App');
     assert.ok(copyName('App').startsWith('App'));
@@ -188,7 +188,7 @@ describe('moveId', () => {
   });
 
   test('落とした先が見つからなければ並びを変えない', () => {
-    // ドラッグ中に項目が消えた場合などに、項目を失ったり重複させたりしない
+    // ドラッグ中にユニットが消えた場合などに、ユニットを失ったり重複させたりしない
     assert.deepEqual(moveId(['a', 'b'], 'a', 'zz', true), ['a', 'b']);
     assert.deepEqual(moveId(['a', 'b'], 'a', 'a', true), ['a', 'b']);
   });
@@ -198,20 +198,20 @@ describe('グループ', () => {
   const p = (id, group) => cli('stopped', { id, name: id, group });
 
   test('groupView はグループの並びに従い、空のグループ(Default を含む)も出す', () => {
-    // 空のグループの見出しは、ドラッグで項目を移す先になる。空の Default を隠すと、
-    // 項目をドラッグで Default に戻せなくなる
+    // 空のグループの見出しは、ドラッグでユニットを移す先になる。空の Default を隠すと、
+    // ユニットをドラッグで Default に戻せなくなる
     const v = groupView([p('a', 'ops'), p('b', 'Default')], ['dev', 'Default', 'ops']);
     assert.deepEqual(v.map(g => [g.name, g.items.map(x => x.id)]), [['dev', []], ['Default', ['b']], ['ops', ['a']]]);
     assert.deepEqual(groupView([p('a', 'ops')], ['Default', 'ops']).map(g => g.name), ['Default', 'ops']);
   });
 
-  test('groupView は一覧に無いグループや group のない項目も取りこぼさない', () => {
-    // グループの一覧と項目の取得の行き違いなどで、項目が画面から消えないように
+  test('groupView は一覧に無いグループや group のないユニットも取りこぼさない', () => {
+    // グループの一覧とユニットの取得の行き違いなどで、ユニットが画面から消えないように
     const v = groupView([p('a', 'new'), cli('stopped', { id: 'b' })], ['Default']);
     assert.deepEqual(v.map(g => [g.name, g.items.map(x => x.id)]), [['Default', ['b']], ['new', ['a']]]);
   });
 
-  test('listHtml は閉じたグループの項目を描かず、Default には名前変更・削除を出さない', () => {
+  test('listHtml は閉じたグループのユニットを描かず、Default には名前変更・削除を出さない', () => {
     // 閉じたグループのカードが見えたままにならないように。Default の変更はサーバーも拒否する
     const html = listHtml([p('a', 'ops'), p('b', 'Default')], ['Default', 'ops'], new Set(['ops']));
     assert.doesNotMatch(html, /data-id="a"/);
@@ -221,8 +221,8 @@ describe('グループ', () => {
     assert.match(html.split('data-group="ops"')[1], /data-g="rename"/);
   });
 
-  test('listHtml は項目が残っているグループの削除ボタンを使えなくする', () => {
-    // サーバーは項目の残ったグループの削除を拒否する。押せても失敗するだけになる
+  test('listHtml はユニットが残っているグループの削除ボタンを使えなくする', () => {
+    // サーバーはユニットの残ったグループの削除を拒否する。押せても失敗するだけになる
     const html = listHtml([p('a', 'ops')], ['ops', 'empty']);
     assert.match(html.split('data-group="empty"')[0], /data-g="del" disabled/);
     assert.doesNotMatch(html.split('data-group="empty"')[1], /data-g="del" disabled/);
@@ -246,7 +246,7 @@ describe('グループ', () => {
   const list = [p('a', 'dev'), p('b', 'dev'), p('c', 'ops')];
 
   test('dropMove: カードの前後に落とすと、そのカードのグループに入る', () => {
-    // 別のグループのカードの間に落としたら、見た目どおりそのグループの項目になる
+    // 別のグループのカードの間に落としたら、見た目どおりそのグループのユニットになる
     assert.deepEqual(dropMove(list, 'a', { id: 'c', after: false }), { ids: ['b', 'a', 'c'], groups: { a: 'ops' } });
     assert.deepEqual(dropMove(list, 'b', { id: 'a', after: false }), { ids: ['b', 'a', 'c'], groups: {} });
   });
@@ -258,7 +258,7 @@ describe('グループ', () => {
   });
 
   test('dropMove: 何も変わらない・落とす先が無いときは null', () => {
-    // 無駄な保存や、項目を失う並べ替えをしない
+    // 無駄な保存や、ユニットを失う並べ替えをしない
     assert.equal(dropMove(list, 'a', { id: 'a', after: true }), null);
     assert.equal(dropMove(list, 'b', { group: 'dev' }), null);
     assert.equal(dropMove(list, 'a', { id: 'zz', after: true }), null);

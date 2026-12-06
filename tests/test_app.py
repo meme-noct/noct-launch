@@ -209,7 +209,7 @@ def test_lifecycle_via_api(client):
 
 
 def test_operations_are_recorded(client, tmp_path):
-    """項目の追加・編集・削除と起動・停止の操作(失敗も)が operations.log に残り、
+    """ユニットの追加・編集・削除と起動・停止の操作(失敗も)が operations.log に残り、
     記録しない約束の操作(エクスプローラーを開く)は残らないこと。
     後から「いつ誰が何をしたか」を追えるようにしつつ、ログが雑多にならないようにする。
     """
@@ -262,7 +262,7 @@ def test_reorder_via_api(client):
 
 def test_groups_via_api(client):
     """UI が使うグループの操作(追加・並べ替え・名前変更・削除)が API 経由で動き、
-    失敗が原因の分かるエラー(不正な名前は 422、重複・Default・項目が残っているは 409、
+    失敗が原因の分かるエラー(不正な名前は 422、重複・Default・ユニットが残っているは 409、
     未知のグループは 404)になること。"/" を含む名前も扱えること(本文で受け取るため)。
     """
     assert client.get("/api/groups").json() == ["Default"]
@@ -283,7 +283,7 @@ def test_groups_via_api(client):
     body = {"name": "nope", "new_name": "z"}
     assert client.post("/api/groups/rename", json=body).status_code == 404
 
-    # 項目の所属を変え(ドラッグでの移動)、残っている間は削除できない
+    # ユニットの所属を変え(ドラッグでの移動)、残っている間は削除できない
     r = client.put("/api/units/order", json={"ids": ["x"], "groups": {"x": "ops"}})
     assert r.json()[0]["group"] == "ops"
     assert client.post("/api/groups/delete", json={"name": "ops"}).status_code == 409
@@ -307,7 +307,7 @@ def test_bad_command_reports_400(client):
 
 
 def test_shutdown_leaves_units_running(tmp_path, monkeypatch):
-    """ランチャー(アプリ)を終了しても、起動中のプログラムを止めないこと。
+    """ランチャー(アプリ)を終了しても、起動中のユニットを止めないこと。
     次に起動したランチャーが同じプロセスを引き継げること。
     """
 
@@ -333,7 +333,7 @@ def test_shutdown_leaves_units_running(tmp_path, monkeypatch):
 
 
 def test_custom_program_via_api(client):
-    """UI がカスタム型を登録・取得でき、コマンドが1つもない定義は 422 で弾くこと。"""
+    """UI がカスタム型を登録・取得でき、コマンドが1つもないユニット設定は 422 で弾くこと。"""
     cmds = {"start": "a", "stop": "b", "status": "c"}
     p = client.post(
         "/api/units",
@@ -370,7 +370,7 @@ def test_custom_program_via_api(client):
 
 def test_ids_via_api(tmp_path, monkeypatch):
     """UI が使う API で、id の誤りが原因の分かるエラー(書式は 422、重複は 409)になり、
-    id を変えたときは新しい id の項目が返ること。
+    id を変えたときは新しい id のユニットが返ること。
     """
     monkeypatch.setenv("NOCT_LAUNCH_HOME", str(tmp_path))
     with TestClient(app, base_url="http://127.0.0.1") as c:

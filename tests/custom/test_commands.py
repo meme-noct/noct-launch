@@ -1,4 +1,4 @@
-"""カスタム型のコマンドの補助(custom/commands.py)のテスト: 統計の出力の解釈。"""
+"""カスタム型のコマンドの補助(custom/commands.py)のテスト: メトリクスコマンドの出力の解釈。"""
 
 import pytest
 

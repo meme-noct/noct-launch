@@ -1,7 +1,7 @@
-"""項目(プログラム)の定義と、その検証。
+"""ユニット設定の型と、その検証。
 
 units.json の形式と id の書式は内部仕様として docs/design.md に書いてある。
-変えるときはドキュメントも直すこと(旧形式の項目を読める方針も守る)。
+変えるときはドキュメントも直すこと(旧形式のユニットを読める方針も守る)。
 """
 
 from __future__ import annotations
@@ -63,9 +63,11 @@ def check_id(v: str) -> str:
     return v
 
 
-# グループ。項目の group にグループ名(表示名そのもの)を持たせる。グループ自体の
+# グループ。ユニットの group にグループ名(画面に出す名前そのもの)を持たせる。グループ自体の
 # 並び順と空のグループは groups.json(Manager)。名前は大文字小文字を区別する
-DEFAULT_GROUP = "Default"  # 未設定の項目の受け皿。名前の変更・削除はできない
+DEFAULT_GROUP = (
+    "Default"  # グループが未設定のユニットの受け皿。名前の変更・削除はできない
+)
 GROUP_MAX_LEN = 64
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -97,10 +99,10 @@ def coerce_group(v: object) -> str:
 
 class UnitBase(BaseModel):
     name: str = Field(min_length=1)
-    # 所属するグループの名前。未設定の項目(この仕組みを入れる前の形式を含む)は Default
+    # 所属するグループの名前。未設定のユニット(この仕組みを入れる前の形式を含む)は Default
     group: str = DEFAULT_GROUP
     # "cli": command を常駐プロセスとして起動する / "custom": commands の各コマンドで扱う
-    # units.json に kind がない項目(旧形式)は cli
+    # units.json に kind がないユニット(旧形式)は cli
     kind: Literal["cli", "custom"] = "cli"
     command: str = ""  # cli のときのみ
     commands: Commands | None = None  # custom のときのみ
@@ -135,14 +137,14 @@ class UnitBase(BaseModel):
             self.command = ""
             self.cwd = ""
             c = self.commands
-            # コマンドはどれも任意(監視だけ・ターミナルを開くだけの項目も作れる)。
-            # 何も設定されていない項目は、何もできないので保存させない
+            # コマンドはどれも任意(監視だけ・ターミナルを開くだけのユニットも作れる)。
+            # 何も設定されていないユニットは、何もできないので保存させない
             if not (c and any(getattr(c, k) for k in COMMAND_KEYS)):
                 raise ValueError("コマンドを1つ以上入力してください")
         return self
 
     def dump(self) -> dict:
-        """units.json に書く形。種類に関係しない項目は出さない。"""
+        """units.json に書く形。種類に関係しないフィールドは出さない。"""
         d = self.model_dump()
         if self.kind == "cli":
             d.pop("commands")

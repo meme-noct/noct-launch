@@ -56,7 +56,7 @@ async function loadLog() {
   if (atBottom) el.scrollTop = el.scrollHeight;
 }
 
-// copy が true なら、選択項目 p の設定を初期値にした「追加」として開く(ID は空にして利用者に決めてもらう)
+// copy が true なら、選んだユニット p の設定を初期値にした「追加」として開く(ID は空にして利用者に決めてもらう)
 function openEdit(p, copy = false) {
   editingId = copy ? null : p?.id ?? null;
   $('#edit-title').textContent = copy ? '複製' : p ? '編集' : '追加';
@@ -154,7 +154,7 @@ $('#form').addEventListener('submit', async ev => {
   refresh();
 });
 
-// 統計のモニタのチェックボックス(カスタム型)
+// メトリクスのモニタのチェックボックス(カスタム型)
 $('#list').addEventListener('change', ev => {
   const box = ev.target.closest('input[data-a="monitor"]'); if (!box) return;
   act(() => api('PUT', `/api/units/${box.closest('.card').dataset.id}/monitor`, { enabled: box.checked }));

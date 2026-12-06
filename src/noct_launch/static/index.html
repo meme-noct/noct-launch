@@ -100,7 +100,7 @@
     <label>状態コマンド(終了コード 0 なら実行中。出力の1行目を表示。空欄なら状態バッジを表示しません)</label><textarea name="c_status" rows="2"></textarea>
     <label>メトリクスコマンド({"cpu": %, "mem": バイト} の JSON を1行出す。一覧画面の「モニタ」が有効な間、定期的に実行します)</label><textarea name="c_metrics" rows="2"></textarea>
     <label>ターミナルコマンド(新しいウィンドウで開く)</label><textarea name="c_terminal" rows="2"></textarea>
-    <label>ログコマンド(空なら操作の記録を表示)</label><textarea name="c_log" rows="2"></textarea>
+    <label>ログコマンド(空なら起動・停止コマンドの出力を表示)</label><textarea name="c_log" rows="2"></textarea>
   </div>
   <label>URL(任意。入力すると一覧に新しいタブで開くボタンが出ます)</label><input name="url" type="url" placeholder="http://127.0.0.1:8000/">
   <div id="edit-err" style="color:var(--ng);margin-top:8px"></div>

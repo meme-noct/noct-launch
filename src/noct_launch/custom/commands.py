@@ -1,4 +1,4 @@
-"""カスタム型の項目(仮想環境など)の実行補助: コマンドの実行、実行時の状態、統計の解釈。
+"""カスタム型のユニット(仮想環境など)の実行補助: コマンドの実行、実行時の状態、メトリクスの解釈。
 
 取り決め(状態コマンドの終了コード、メトリクスコマンドの出力形式)は
 docs/custom-commands.md に書いてある。変えるときはドキュメントも直すこと。
@@ -22,7 +22,7 @@ DETAIL_MAX = 80  # 一覧に出す、状態コマンドの出力1行目の最大
 
 @dataclass
 class CustomState:
-    """カスタム型の項目1つ分の実行時の状態(保存しない)。"""
+    """カスタム型のユニット1つ分の実行時の状態(保存しない)。"""
 
     # 実行中の操作("start" / "stop" / "restart")。None なら操作を受け付ける
     op: str | None = None
@@ -38,15 +38,15 @@ class CustomState:
     mem: collections.deque = field(
         default_factory=lambda: collections.deque(maxlen=HISTORY_LEN)
     )
-    # ---- 統計のモニタ(メトリクスコマンドを定期実行するか。保存しない。docs/custom-commands.md) ----
+    # ---- メトリクスのモニタ(メトリクスコマンドを定期実行するか。保存しない。docs/custom-commands.md) ----
     monitor: bool = False
-    # 統計が取れない状態が続き始めた時刻(monotonic)。取れたら None に戻す
+    # メトリクスが取れない状態が続き始めた時刻(monotonic)。取れたら None に戻す
     fail_since: float | None = None
-    # この時刻までは、モニタが無効でも統計を試し、取れたら有効にする(起動・再起動の直後)
+    # この時刻までは、モニタが無効でもメトリクスを試し、取れたら有効にする(起動・再起動の直後)
     arm_until: float = 0.0
     # この時刻までに「実行中」を確認したら、モニタを有効にする(ランチャーの起動直後)
     startup_until: float = 0.0
-    # 停止の操作のあと。統計が取れなくなったら、待たずにモニタを無効にする
+    # 停止の操作のあと。メトリクスが取れなくなったら、待たずにモニタを無効にする
     stop_pending: bool = False
     # 同じコマンドを重ねて起動しないための実行中フラグ("status" / "metrics" / "log")
     busy: set[str] = field(default_factory=set)

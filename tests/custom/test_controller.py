@@ -1,4 +1,4 @@
-"""カスタム型の操作・状態・統計のモニタ(custom/controller.py)のテスト。"""
+"""カスタム型の操作・状態・メトリクスのモニタ(custom/controller.py)のテスト。"""
 
 import time
 from dataclasses import replace
@@ -170,7 +170,7 @@ def _fresh(mgr, p, **kw):
 
 
 def test_monitor_is_off_by_default(mgr, env):
-    """統計を黙って取り続けない: 起動直後の時間が過ぎたあとに実行中を見つけても、
+    """メトリクスを黙って取り続けない: 起動直後の時間が過ぎたあとに実行中を見つけても、
     利用者が有効にするまでは、メトリクスコマンドを実行せず表示もしないこと。
     """
     flag, cmds = env
@@ -183,7 +183,7 @@ def test_monitor_is_off_by_default(mgr, env):
 
 
 def test_monitor_turns_on_when_running_at_startup(mgr, env):
-    """ランチャーの起動直後に実行中だった環境の統計を、自動で表示し始めること
+    """ランチャーの起動直後に実行中だった環境のメトリクスを、自動で表示し始めること
     (起動のたびに手でチェックを入れ直さなくてよい)。
     """
     flag, cmds = env
@@ -195,18 +195,18 @@ def test_monitor_turns_on_when_running_at_startup(mgr, env):
 
 
 def test_monitor_turns_on_after_start(mgr, env):
-    """利用者が起動したあと、統計が取れ始めたら自動で表示し始めること。"""
+    """利用者が起動したあと、メトリクスが取れ始めたら自動で表示し始めること。"""
     _, cmds = env
     p = mgr.create(custom_unit(cmds, metrics=pyc(METRICS_OK)))
     _fresh(mgr, p)
     mgr.start(p.id)
     wait_idle(mgr, p.id)
-    # 操作のスレッドが統計を取り終えるのを待つ(重ねては実行されないため、ここでは呼ばない)
+    # 操作のスレッドがメトリクスを取り終えるのを待つ(重ねては実行されないため、ここでは呼ばない)
     wait_until(lambda: mgr.status(p.id)["monitor"])
 
 
 def test_monitor_turns_off_after_continuous_failure(mgr, env):
-    """統計が取れない状態が一定時間続いたら自動で外れ、
+    """メトリクスが取れない状態が一定時間続いたら自動で外れ、
     止まった環境に対してメトリクスコマンドを実行し続けないこと。
     一度取れ損ねただけでは外れないこと。
     """
@@ -223,7 +223,7 @@ def test_monitor_turns_off_after_continuous_failure(mgr, env):
 
 
 def test_monitor_turns_off_right_after_stop(mgr, env):
-    """利用者が停止したあとは、統計が取れなくなった時点で待たずに外れること
+    """利用者が停止したあとは、メトリクスが取れなくなった時点で待たずに外れること
     (止めたのに、しばらくモニタが有効のままにならない)。
     """
     flag, cmds = env
@@ -247,7 +247,7 @@ def test_stopped_environment_does_not_count_as_metrics(mgr, env):
 
 
 def test_monitor_toggle_requires_metrics_command(mgr, env):
-    """メトリクスコマンドのない項目のモニタを切り替える操作を、拒否すること。"""
+    """メトリクスコマンドのないユニットのモニタを切り替える操作を、拒否すること。"""
     p = mgr.create(custom_unit(env[1]))
     with pytest.raises(RuntimeError, match="メトリクスコマンド"):
         mgr.set_monitor(p.id, True)
@@ -301,7 +301,7 @@ def test_stop_command_is_optional(mgr, env):
 
 
 def test_stop_without_command_is_refused(mgr, env):
-    """停止コマンド未設定の項目で、停止の操作が(UI を介さない API 呼び出しでも)
+    """停止コマンド未設定のユニットで、停止の操作が(UI を介さない API 呼び出しでも)
     何も実行せずに、理由の分かるエラーになること。
     """
     flag, cmds = env
@@ -333,7 +333,7 @@ def test_restart_needs_restart_or_stop_command(mgr, env):
 
 
 def test_start_without_command_is_refused(mgr, env):
-    """起動コマンド未設定の項目で、起動の操作が何も実行されずに、
+    """起動コマンド未設定のユニットで、起動の操作が何も実行されずに、
     理由の分かるエラーになること(手動で起動する運用)。
     """
     _, cmds = env
@@ -367,7 +367,7 @@ def test_restart_availability(mgr, start, stop, restart, ok):
 
 
 def test_no_status_command_hides_badge_state(mgr, env):
-    """状態コマンドがない項目では、「不明」などと表示せず、
+    """状態コマンドがないユニットでは、「不明」などと表示せず、
     操作を実行している間だけ「起動中」と出て、終わったら元に戻ること
     (状態を確かめられないので、「起動中」を延々と続けない)。
     """
@@ -396,8 +396,8 @@ def test_restart_without_status_skips_stop_confirmation(mgr, env):
 
 
 def test_monitor_without_status_is_manual(mgr, env):
-    """状態コマンドがなくメトリクスコマンドだけの項目(監視だけの用途)でも、
-    手でチェックを入れれば統計が表示されること。
+    """状態コマンドがなくメトリクスコマンドだけのユニット(監視だけの用途)でも、
+    手でチェックを入れればメトリクスが表示されること。
     """
     p = mgr.create(custom_unit({"metrics": pyc(METRICS_OK)}, id="m"))
     assert mgr.status(p.id)["state"] == "none"
@@ -408,7 +408,7 @@ def test_monitor_without_status_is_manual(mgr, env):
 
 def test_rename_custom_rejected_while_running(mgr, env):
     """カスタム型でも、状態コマンドで実行中と分かっている間は id を変えさせないこと。
-    停止していれば変更でき、状態や操作の記録も引き継がれること。
+    停止していれば変更でき、状態やユニットログも引き継がれること。
     """
     _, cmds = env
     p = mgr.create(custom_unit(cmds, id="vm"))
@@ -424,7 +424,7 @@ def test_rename_custom_rejected_while_running(mgr, env):
 
 
 def test_rename_custom_allowed_when_state_unknown(mgr, env):
-    """状態コマンドがなく実行中かどうかを確かめられない項目は、サーバーでは拒否せず
+    """状態コマンドがなく実行中かどうかを確かめられないユニットは、サーバーでは拒否せず
     変更できること(注意は UI で出す。止められないと何も編集できなくなるため)。
     """
     _, cmds = env

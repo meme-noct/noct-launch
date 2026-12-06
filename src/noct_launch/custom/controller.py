@@ -1,6 +1,6 @@
-"""カスタム型の項目の操作(起動・停止・再起動)、状態の取得、統計のモニタ。
+"""カスタム型のユニットの操作(起動・停止・再起動)、状態の取得、メトリクスのモニタ。
 
-コマンドの取り決めは docs/custom-commands.md に書いてある。項目の定義(Unit)の
+コマンドの取り決めは docs/custom-commands.md に書いてある。ユニット設定(Unit)の
 保存は Manager が持ち、ここは実行時の状態(保存しない)だけを扱う。
 """
 
@@ -51,7 +51,7 @@ def _error_message(name: str, code: int | None) -> str:
 
 
 class CustomController:
-    """カスタム型の項目すべての実行時の状態と、それを動かすスレッド。
+    """カスタム型のユニットすべての実行時の状態と、それを動かすスレッド。
 
     ロックの順序: get_unit / list_units(Manager のロックを取る)は、
     self._lock を持ったまま呼ばない。Manager はロックを持ったままこちらを呼ぶため。
@@ -73,7 +73,7 @@ class CustomController:
         self._lock = threading.Lock()  # self._states の出し入れ用
         self._states: dict[str, CustomState] = {}
 
-    # ---- 状態の出し入れ(Manager の項目の編集・削除に合わせる) ------------
+    # ---- 状態の出し入れ(Manager のユニットの編集・削除に合わせる) ------------
     def _get(self, unit_id: str) -> tuple[Unit, CustomState]:
         unit = self._get_unit(unit_id)
         with self._lock:
@@ -157,10 +157,10 @@ class CustomController:
         if c.status:  # 状態コマンドがなければ、確かめられないので待たない
             st.waiting = ("stopped" if op == "stop" else "running", deadline)
         if op == "stop":
-            # 停止のあとは、統計が取れなくなったら待たずにモニタを無効にする
+            # 停止のあとは、メトリクスが取れなくなったら待たずにモニタを無効にする
             st.stop_pending = True
         else:
-            # 起動・再起動のあとは、一定時間内に統計が取れたらモニタを有効にする
+            # 起動・再起動のあとは、一定時間内にメトリクスが取れたらモニタを有効にする
             st.stop_pending = False
             st.arm_until = deadline
 
@@ -197,9 +197,9 @@ class CustomController:
             if time.monotonic() > end or self._stop_evt.wait(WAIT_POLL_INTERVAL):
                 return False
 
-    # ---- 状態・統計・ログのコマンド --------------------------------------
+    # ---- 状態・メトリクス・ログのコマンド --------------------------------------
     def _capture(self, st: CustomState, kind: str, command: str) -> tuple | None:
-        """状態・統計・ログのコマンドを実行する。同じ種類が実行中なら None(重ねない)。"""
+        """状態・メトリクス・ログのコマンドを実行する。同じ種類が実行中なら None(重ねない)。"""
         with st.lock:
             if kind in st.busy:
                 return None
@@ -214,9 +214,9 @@ class CustomController:
         return code, decode_output(out)
 
     def check_status(self, unit_id: str) -> None:
-        """状態コマンドを実行して結果を記録し、続けて統計のモニタを更新する。
+        """状態コマンドを実行して結果を反映し、続けてメトリクスのモニタを更新する。
 
-        状態コマンドがなければ状態は記録しない(バッジも出さない)。
+        状態コマンドがなければ状態は持たない(バッジも出さない)。
         """
         try:
             unit, st = self._get(unit_id)
@@ -239,13 +239,13 @@ class CustomController:
         self._check_monitor(unit, st)
 
     def _check_monitor(self, unit: Unit, st: CustomState) -> None:
-        """統計のモニタ(メトリクスコマンドの定期実行)を、取れたかどうかに応じて切り替える。
+        """メトリクスのモニタ(メトリクスコマンドの定期実行)を、取れたかどうかに応じて切り替える。
 
         有効になる: ランチャーの起動直後(登録直後)の一定時間内に「実行中」を確認したとき /
-          起動・再起動のあと一定時間内に統計が取れたとき(一定時間 = transition_timeout)
-        無効になる: 統計が取れない状態が一定時間続いたとき / 停止のあとに統計が
+          起動・再起動のあと一定時間内にメトリクスが取れたとき(一定時間 = transition_timeout)
+        無効になる: メトリクスが取れない状態が一定時間続いたとき / 停止のあとにメトリクスが
           取れなくなったとき
-        統計が取れた = メトリクスコマンドが成功して値を読めた。状態コマンドがあるときは、
+        メトリクスが取れた = メトリクスコマンドが成功して値を読めた。状態コマンドがあるときは、
         「実行中」であることも要る(docker stats は止まったコンテナでも 0 で成功するため)。
         """
         c = unit.commands
@@ -258,7 +258,7 @@ class CustomController:
                 return
             if c.status and st.state == "running" and now < st.startup_until:
                 st.monitor = True
-            # モニタが無効でも、起動・再起動の直後は統計を試す(取れたら有効にする)
+            # モニタが無効でも、起動・再起動の直後はメトリクスを試す(取れたら有効にする)
             if not (st.monitor or now < st.arm_until):
                 return
             running = not c.status or st.state == "running"
@@ -287,7 +287,7 @@ class CustomController:
                 st.monitor, st.fail_since, st.stop_pending = False, None, False
 
     def set_monitor(self, unit_id: str, enabled: bool) -> None:
-        """統計のモニタを手動で切り替える(画面のチェックボックス)。"""
+        """メトリクスのモニタを手動で切り替える(画面のチェックボックス)。"""
         unit, st = self._get(unit_id)
         if not (unit.commands and unit.commands.metrics):
             raise RuntimeError("メトリクスコマンドが設定されていません")
@@ -301,7 +301,7 @@ class CustomController:
             ).start()
 
     def loop(self) -> None:
-        """状態を定期的に取得する。遅いコマンドが他を待たせないよう、項目ごとに別スレッドで。"""
+        """状態を定期的に取得する。遅いコマンドが他を待たせないよう、ユニットごとに別スレッドで。"""
         while True:
             ids = [
                 p.id

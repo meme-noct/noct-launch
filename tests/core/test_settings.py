@@ -1,4 +1,4 @@
-"""アプリ全体の設定(core/settings.py)のテスト: settings.toml の読み込みと雛形の自動生成。"""
+"""ランチャー設定(core/settings.py)のテスト: settings.toml の読み込みと雛形の自動生成。"""
 
 import logging
 import re

@@ -104,7 +104,7 @@ MISSING = object()  # order キー自体が無い
 @pytest.mark.parametrize(
     "orders, expected",
     [
-        # order 項目なし(旧形式): ファイル上の順
+        # order フィールドなし(旧形式): ファイル上の順
         ([MISSING, MISSING, MISSING], ["a", "b", "c"]),
         # 飛び番・負数: 昇順に詰め直す
         ([50, -3, 7], ["b", "c", "a"]),
@@ -149,7 +149,7 @@ def _groups_json(home) -> list:
 
 def test_old_units_go_to_default_group(tmp_path):
     """group のない(この仕組みを入れる前の)units.json や、手で書いた使えない
-    group の項目が、起動を止めずに Default グループに入ること。
+    group のユニットが、起動を止めずに Default グループに入ること。
     """
     _write_raw(
         tmp_path,
@@ -169,7 +169,7 @@ def test_old_units_go_to_default_group(tmp_path):
 @pytest.mark.parametrize(
     "groups_json, expected",
     [
-        # groups.json なし: Default と、項目が使っている順
+        # groups.json なし: Default と、ユニットが使っている順
         (None, ["Default", "dev", "ops"]),
         # 並びは groups.json に従い、空のグループも残す。足りないものは末尾へ
         (["ops", "empty"], ["ops", "empty", "Default", "dev"]),
@@ -182,7 +182,7 @@ def test_old_units_go_to_default_group(tmp_path):
 )
 def test_load_groups_repairs(tmp_path, groups_json, expected):
     """groups.json が無い・壊れている・手で書き換えられた場合も起動でき、
-    項目が使っているグループと Default が一覧から欠けないこと。
+    ユニットが使っているグループと Default が一覧から欠けないこと。
     """
     _write_raw(tmp_path, [_raw("a", group="dev"), _raw("b", group="ops")])
     if groups_json is not None:
@@ -193,7 +193,7 @@ def test_load_groups_repairs(tmp_path, groups_json, expected):
 
 def test_group_order_and_empty_groups_persist(tmp_path):
     """空のグループとグループの並び順が保存され、ランチャーを起動し直しても残ること。
-    項目を削除してグループが空になっても、グループは消えないこと。
+    ユニットを削除してグループが空になっても、グループは消えないこと。
     """
     m = Manager(tmp_path)
     m.add_group("dev")
@@ -207,7 +207,7 @@ def test_group_order_and_empty_groups_persist(tmp_path):
 
 def test_reorder_groups_ignores_unknown_duplicate_and_missing(tmp_path):
     """画面の一覧が古いなどで不完全な名前の列が届いても、グループが消えたり
-    重複したりしないこと(項目の並べ替えと同じ規則)。
+    重複したりしないこと(ユニットの並べ替えと同じ規則)。
     """
     m = Manager(tmp_path)
     for g in ("a", "b"):
@@ -228,7 +228,7 @@ def test_add_group_rejects_duplicate(tmp_path):
 
 
 def test_rename_group_moves_units(tmp_path):
-    """グループの名前を変えると、並び順の位置を保ったまま、所属する項目も
+    """グループの名前を変えると、並び順の位置を保ったまま、所属するユニットも
     新しい名前に付け替わり、起動し直しても残ること。
     """
     m = Manager(tmp_path)
@@ -244,7 +244,7 @@ def test_rename_group_moves_units(tmp_path):
 
 def test_rename_group_rejects_duplicate_and_default(tmp_path):
     """既にある名前への変更は、統合せずにエラーにして何も変えないこと。
-    Default(未設定の項目の受け皿)の名前は変えられず、未知のグループは KeyError。
+    Default(グループが未設定のユニットの受け皿)の名前は変えられず、未知のグループは KeyError。
     """
     m = Manager(tmp_path)
     m.add_group("dev")
@@ -264,14 +264,14 @@ def test_rename_group_rejects_duplicate_and_default(tmp_path):
 
 
 def test_delete_group_only_when_empty(tmp_path):
-    """項目が残っているグループと Default は削除できず、空のグループだけを
-    削除できること(グループごと項目を消してしまう事故を防ぐ)。
+    """ユニットが残っているグループと Default は削除できず、空のグループだけを
+    削除できること(グループごとユニットを消してしまう事故を防ぐ)。
     """
     m = Manager(tmp_path)
     m.add_group("dev")
     m.add_group("empty")
     m.create(unit(SLEEPER, group="dev"))
-    with pytest.raises(RuntimeError, match="項目が残って"):
+    with pytest.raises(RuntimeError, match="ユニットが残って"):
         m.delete_group("dev")
     with pytest.raises(RuntimeError, match="Default"):
         m.delete_group("Default")
@@ -298,7 +298,7 @@ def test_reorder_moves_program_to_other_group(tmp_path):
 
 
 def test_create_and_update_add_new_group(tmp_path):
-    """項目の追加・編集で一覧に無いグループを指定しても(API を直接呼んだ場合など)、
+    """ユニットの追加・編集で一覧に無いグループを指定しても(API を直接呼んだ場合など)、
     グループの一覧と食い違わないこと。
     """
     m = Manager(tmp_path)
@@ -356,7 +356,7 @@ def test_restart_gives_new_process(mgr):
     "cmd,state,code", [(EXIT0, "exited", 0), (EXIT3, "crashed", 3)]
 )
 def test_exit_states(mgr, cmd, state, code):
-    """自分で終了したプログラムについて、正常終了と異常終了を画面で区別できること。"""
+    """自分で終了した CLI 型ユニットについて、正常終了と異常終了を画面で区別できること。"""
     p = mgr.create(unit(cmd))
     mgr.start(p.id)
     st = wait_until(lambda: (s := mgr.status(p.id))["state"] != "running" and s)
@@ -421,7 +421,7 @@ def test_open_terminal_env_has_no_own_venv(mgr, own_venv, monkeypatch, tmp_path,
 
 
 def test_sampling(mgr):
-    """UI に表示するプロセス数・CPU・メモリと履歴が記録されること。"""
+    """UI に表示するプロセス数・CPU・メモリと履歴が残ること。"""
     p = mgr.create(unit(SLEEPER))
     mgr.start(p.id)
     run = mgr._runs[p.id]
@@ -452,7 +452,7 @@ def _cwd_of_started(mgr, command, **kw):
 
 def test_cwd_defaults_to_command_parent(mgr):
     """作業フォルダが常にコマンドの親フォルダになり、
-    実行ファイルの場所を基準に相対パスを解決するプログラムが動くこと。
+    実行ファイルの場所を基準に相対パスを解決する CLI プログラムが動くこと。
     """
     log = _cwd_of_started(mgr, None)
     assert f"cwd={Path(sys.executable).parent}" in log
@@ -483,7 +483,7 @@ def test_cwd_kept_only_for_cli(tmp_path):
 
 
 def test_duplicate_id_rejected(tmp_path):
-    """同じ id の項目ができてログや状態が混ざるのを防ぐ。手で書かれた大文字の id とも、
+    """同じ id のユニットができてログや状態が混ざるのを防ぐ。手で書かれた大文字の id とも、
     大文字小文字を無視して重複を判定すること(Windows のファイル名と同じ扱い)。
     """
     (tmp_path / "units.json").write_text(
@@ -531,7 +531,7 @@ def test_load_keeps_existing_ids(tmp_path):
 
 
 def test_rename_moves_logs_and_state(tmp_path):
-    """停止中の項目の id を変えても、過去のログ・表示順・終了状態が新しい id に
+    """停止中のユニットの id を変えても、過去のログ・表示順・終了状態が新しい id に
     引き継がれ、ランチャーを起動し直しても新しい id のままであること。
     """
     m = Manager(tmp_path)
@@ -553,7 +553,7 @@ def test_rename_moves_logs_and_state(tmp_path):
 
 def test_rename_rejected_while_running(mgr):
     """実行中の子はログファイルに書き続けているので、id を変えるとログが分かれ、
-    再接続の記録とも食い違う。実行中は何も変えずに拒否すること。
+    実行情報とも食い違う。実行中は何も変えずに拒否すること。
     """
     p = mgr.create(unit(SLEEPER, id="run", name="r"))
     mgr.start(p.id)
@@ -567,7 +567,7 @@ def test_rename_rejected_while_running(mgr):
 
 
 def test_rename_to_duplicate_rejected(mgr):
-    """id の変更で別の項目と重なるのを防ぐ。大文字小文字だけの違いも重複とみなす。"""
+    """id の変更で別のユニットと重なるのを防ぐ。大文字小文字だけの違いも重複とみなす。"""
     mgr.create(unit(SLEEPER, id="one"))
     mgr.create(unit(SLEEPER, id="two"))
     with pytest.raises(RuntimeError, match="既に使われて"):
@@ -602,9 +602,9 @@ def _kill_tree(pid: int) -> None:
 
 
 def _start_in_other_launcher(home: Path, command: str) -> tuple[str, int]:
-    """別プロセスのランチャーでプログラムを起動し、そのランチャーを強制終了する。
+    """別プロセスのランチャーでユニットを起動し、そのランチャーを強制終了する。
 
-    (プログラムの id, 子の PID) を返す。子は動き続けている想定。
+    (ユニットの id, 子の PID) を返す。子は動き続けている想定。
     """
     code = (
         "import sys, time\n"
@@ -692,7 +692,7 @@ def _write_runs(home: Path, data) -> None:
 
 
 def test_reattach_rejects_reused_or_dead_pid(tmp_path):
-    """記録した PID が別のプロセスに使い回されていたり、既に終了していたりする場合に、
+    """実行情報に保存した PID が別のプロセスに使い回されていたり、既に終了していたりする場合に、
     無関係なプロセスを自分のものとして扱わない(停止で殺さない)こと。
     """
     m = Manager(tmp_path)
@@ -728,7 +728,7 @@ def test_reattach_rejects_reused_or_dead_pid(tmp_path):
     ["not json", [1, 2], {"x": "y"}, {"__id__": {"pid": "a"}}, {"__id__": {}}],
 )
 def test_broken_runs_file_does_not_block_startup(tmp_path, data):
-    """再接続用の記録が壊れていても、ランチャーが起動できなくならないこと。"""
+    """実行情報が壊れていても、ランチャーが起動できなくならないこと。"""
     unit_id = Manager(tmp_path).create(unit(SLEEPER)).id
     if isinstance(data, dict) and "__id__" in data:
         data = {unit_id: data["__id__"]}

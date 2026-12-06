@@ -79,7 +79,7 @@ def main() -> None:
         webbrowser.open(url)
 
     def quit_app(icon: pystray.Icon, item=None) -> None:
-        # 管理下のプログラムは止めずに終了する(lifespan 参照)
+        # 管理下のユニットは止めずに終了する(lifespan 参照)
         server.should_exit = True
         thread.join()
         icon.stop()
