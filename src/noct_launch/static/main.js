@@ -1,8 +1,17 @@
 // UI の DOM の配線と描画。DOM に触らないロジックは ui.js(そちらはテストがある)。
-import { CMD_KEYS, copyName, errorMessage, esc, expandTemplate, idFromName, linkify, listHtml, moveId, renameCheck } from './ui.js';
+import {
+  CMD_KEYS, DEFAULT_GROUP, copyName, dropMove, errorMessage, esc, expandTemplate, groupOf, idFromName,
+  linkify, listHtml, moveGroup, renameCheck,
+} from './ui.js';
 
 const $ = s => document.querySelector(s);
-let programs = [], editingId = null, logId = null;
+let programs = [], groups = [DEFAULT_GROUP], editingId = null, logId = null;
+
+// 閉じているグループの名前。localStorageに保存し、ファイルには入れない
+const COLLAPSED_KEY = 'noct-launch:collapsed-groups';
+let collapsed = new Set();
+try { collapsed = new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]')); } catch {}
+const saveCollapsed = () => { try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed])); } catch {} };
 
 async function api(method, url, body) {
   const r = await fetch(url, { method, headers: body ? {'Content-Type':'application/json'} : {}, body: body ? JSON.stringify(body) : undefined });
@@ -16,12 +25,13 @@ async function api(method, url, body) {
 }
 
 function render() {
-  $('#list').innerHTML = listHtml(programs);
+  $('#list').innerHTML = listHtml(programs, groups, collapsed);
 }
 
 async function refresh() {
   try {
-    programs = await api('GET', '/api/programs'); $('#err').textContent = '';
+    [programs, groups] = await Promise.all([api('GET', '/api/programs'), api('GET', '/api/groups')]);
+    $('#err').textContent = '';
     if (!dragId) render();  // ドラッグ中に DOM を作り直すとドラッグが中断されるので止める
   }
   catch (e) { $('#err').textContent = 'サーバーに接続できません: ' + e.message; }
@@ -55,6 +65,10 @@ function openEdit(p, copy = false) {
   // ID は自動で決めない(後から変えにくいので、利用者が必ず決める)
   f.prog_id.value = copy ? '' : p?.id ?? ''; $('#id-note').hidden = !p || copy; $('#edit-err').textContent = '';
   f.kind.value = p?.kind ?? 'cli';
+  // グループは既存のものから選ぶ(新しいグループは一覧の「＋ グループ」で作る)
+  const g = p ? groupOf(p) : DEFAULT_GROUP;
+  f.group.innerHTML = [...new Set([...groups, g])].map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  f.group.value = g;
   for (const k of CMD_KEYS) f['c_' + k].value = p?.commands?.[k] ?? '';
   loadTemplates();
   showKind();
@@ -128,7 +142,7 @@ $('#form').addEventListener('submit', async ev => {
   if (ev.submitter?.value !== 'ok') return;
   const f = ev.target;
   const kind = f.kind.value;
-  const body = { id: f.prog_id.value, name: f.name.value, kind, url: f.url.value };
+  const body = { id: f.prog_id.value, name: f.name.value, kind, url: f.url.value, group: f.group.value };
   if (kind === 'custom') body.commands = Object.fromEntries(CMD_KEYS.map(k => [k, f['c_' + k].value]));
   else { body.command = f.command.value; body.cwd = f.cwd.value; }
   $('#edit-err').textContent = '';
@@ -164,9 +178,48 @@ $('#list').addEventListener('click', ev => {
   act(() => api('POST', `/api/programs/${id}/${a}`));
 });
 
-// ---- ドラッグで並べ替え(つまみ「⠿」を掴んでカードの上半分/下半分に落とす) ----
+// ---- グループ(見出しのボタンと「＋ グループ」) ----
+// グループ名の検証(空・重複など)はサーバーが行い、エラーは #err に出す
+$('#add-group').onclick = () => {
+  const name = prompt('新しいグループの名前');
+  if (name === null || !name.trim()) return;
+  act(() => api('POST', '/api/groups', { name }));
+};
+
+$('#list').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-g]'); if (!b) return;
+  const name = b.closest('.group').dataset.group, a = b.dataset.g;
+  if (a === 'toggle') {
+    collapsed.has(name) ? collapsed.delete(name) : collapsed.add(name);
+    saveCollapsed(); return render();
+  }
+  if (a === 'up' || a === 'down') {
+    groups = moveGroup(groups, name, a === 'up' ? -1 : 1);
+    render();  // 先に見た目を更新
+    return act(() => api('PUT', '/api/groups/order', { names: groups }));
+  }
+  if (a === 'rename') {
+    const to = prompt(`グループ「${name}」の新しい名前`, name);
+    if (to === null || to.trim() === name) return;
+    return act(async () => {
+      await api('POST', '/api/groups/rename', { name, new_name: to });
+      // 開閉の状態を新しい名前に引き継ぐ
+      if (collapsed.delete(name)) { collapsed.add(to.trim()); saveCollapsed(); }
+    });
+  }
+  if (a === 'del') {
+    if (!confirm(`グループ「${name}」を削除しますか?`)) return;
+    return act(() => api('POST', '/api/groups/delete', { name }));
+  }
+});
+
+// ---- ドラッグで並べ替え・グループ間の移動 ----
+// つまみ「⠿」を掴んで、カードの上半分/下半分(その前/後ろ)か、グループの見出し・空のグループ(末尾)に落とす
 let dragId = null, drop = null;
-const clearMarks = () => document.querySelectorAll('.card').forEach(c => c.classList.remove('dragging', 'drop-before', 'drop-after'));
+const clearMarks = () => {
+  document.querySelectorAll('.card').forEach(c => c.classList.remove('dragging', 'drop-before', 'drop-after'));
+  document.querySelectorAll('.drop-into').forEach(c => c.classList.remove('drop-into'));
+};
 
 $('#list').addEventListener('dragstart', ev => {
   const card = ev.target.closest?.('.handle')?.closest('.card');
@@ -178,22 +231,33 @@ $('#list').addEventListener('dragstart', ev => {
   setTimeout(() => card.classList.add('dragging'));  // 同期で変えるとブラウザによってドラッグが即中断される
 });
 $('#list').addEventListener('dragover', ev => {
-  const card = ev.target.closest('.card');
-  if (!dragId || !card) return;
+  if (!dragId) return;
+  const card = ev.target.closest('.card'), into = !card && ev.target.closest('.group-head, .group-empty');
+  if (!card && !into) return;
   ev.preventDefault();
+  clearMarks(); document.querySelector(`.card[data-id="${dragId}"]`)?.classList.add('dragging');
+  if (into) {
+    drop = { group: into.closest('.group').dataset.group };
+    into.classList.add('drop-into');
+    return;
+  }
   const r = card.getBoundingClientRect();
   drop = { id: card.dataset.id, after: ev.clientY > r.top + r.height / 2 };
-  clearMarks(); document.querySelector(`.card[data-id="${dragId}"]`)?.classList.add('dragging');
   if (drop.id !== dragId) card.classList.add(drop.after ? 'drop-after' : 'drop-before');
 });
 $('#list').addEventListener('drop', ev => {
   ev.preventDefault();
   const d = drop, from = dragId;
   dragId = null; drop = null; clearMarks();
-  if (!d || d.id === from) return;
-  const ids = moveId(programs.map(p => p.id), from, d.id, d.after);
-  programs.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); render();  // 先に見た目を更新
-  act(() => api('PUT', '/api/programs/order', { ids }));
+  const res = d && dropMove(programs, from, d);
+  if (!res) return;
+  // 先に見た目を更新
+  programs = res.ids.map(id => programs.find(p => p.id === id));
+  for (const [id, group] of Object.entries(res.groups)) {
+    const i = programs.findIndex(p => p.id === id); programs[i] = { ...programs[i], group };
+  }
+  render();
+  act(() => api('PUT', '/api/programs/order', res));
 });
 $('#list').addEventListener('dragend', () => { dragId = null; drop = null; clearMarks(); });
 

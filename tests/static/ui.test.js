@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import {
-  availability, cardHtml, copyName, errorMessage, idFromName, esc, expandTemplate, fmtMem, fmtUp,
-  linkify, listHtml, moveId, renameCheck, spark,
+  availability, cardHtml, copyName, dropMove, errorMessage, groupView, idFromName, esc, expandTemplate, fmtMem, fmtUp,
+  linkify, listHtml, moveGroup, moveId, renameCheck, spark,
 } from '../../src/noct_launch/static/ui.js';
 
 const custom = (state, commands = {}, extra = {}) =>
@@ -191,6 +191,78 @@ describe('moveId', () => {
     // ドラッグ中に項目が消えた場合などに、項目を失ったり重複させたりしない
     assert.deepEqual(moveId(['a', 'b'], 'a', 'zz', true), ['a', 'b']);
     assert.deepEqual(moveId(['a', 'b'], 'a', 'a', true), ['a', 'b']);
+  });
+});
+
+describe('グループ', () => {
+  const p = (id, group) => cli('stopped', { id, name: id, group });
+
+  test('groupView はグループの並びに従い、空のグループ(Default を含む)も出す', () => {
+    // 空のグループの見出しは、ドラッグで項目を移す先になる。空の Default を隠すと、
+    // 項目をドラッグで Default に戻せなくなる
+    const v = groupView([p('a', 'ops'), p('b', 'Default')], ['dev', 'Default', 'ops']);
+    assert.deepEqual(v.map(g => [g.name, g.items.map(x => x.id)]), [['dev', []], ['Default', ['b']], ['ops', ['a']]]);
+    assert.deepEqual(groupView([p('a', 'ops')], ['Default', 'ops']).map(g => g.name), ['Default', 'ops']);
+  });
+
+  test('groupView は一覧に無いグループや group のない項目も取りこぼさない', () => {
+    // グループの一覧と項目の取得の行き違いなどで、項目が画面から消えないように
+    const v = groupView([p('a', 'new'), cli('stopped', { id: 'b' })], ['Default']);
+    assert.deepEqual(v.map(g => [g.name, g.items.map(x => x.id)]), [['Default', ['b']], ['new', ['a']]]);
+  });
+
+  test('listHtml は閉じたグループの項目を描かず、Default には名前変更・削除を出さない', () => {
+    // 閉じたグループのカードが見えたままにならないように。Default の変更はサーバーも拒否する
+    const html = listHtml([p('a', 'ops'), p('b', 'Default')], ['Default', 'ops'], new Set(['ops']));
+    assert.doesNotMatch(html, /data-id="a"/);
+    assert.match(html, /data-id="b"/);
+    const def = html.split('data-group="ops"')[0];
+    assert.doesNotMatch(def, /data-g="rename"|data-g="del"/);
+    assert.match(html.split('data-group="ops"')[1], /data-g="rename"/);
+  });
+
+  test('listHtml は項目が残っているグループの削除ボタンを使えなくする', () => {
+    // サーバーは項目の残ったグループの削除を拒否する。押せても失敗するだけになる
+    const html = listHtml([p('a', 'ops')], ['ops', 'empty']);
+    assert.match(html.split('data-group="empty"')[0], /data-g="del" disabled/);
+    assert.doesNotMatch(html.split('data-group="empty"')[1], /data-g="del" disabled/);
+  });
+
+  test('listHtml はグループ名をエスケープする', () => {
+    // グループ名は利用者が自由に付けるので、HTML として解釈させない
+    assert.ok(!listHtml([p('a', '<b>"x')], ['Default']).includes('<b>"x'));
+  });
+
+  test('moveGroup は隣と入れ替え、端や未知の名前では並びを変えない', () => {
+    // ↑↓でグループが消えたり重複したりしないように(端のボタンは使えなくしているが、念のため)
+    const names = ['dev', 'Default', 'ops'];
+    assert.deepEqual(moveGroup(names, 'ops', -1), ['dev', 'ops', 'Default']);
+    assert.deepEqual(moveGroup(names, 'dev', 1), ['Default', 'dev', 'ops']);
+    assert.deepEqual(moveGroup(names, 'dev', -1), names);
+    assert.deepEqual(moveGroup(names, 'ops', 1), names);
+    assert.deepEqual(moveGroup(names, 'zz', 1), names);
+  });
+
+  const list = [p('a', 'dev'), p('b', 'dev'), p('c', 'ops')];
+
+  test('dropMove: カードの前後に落とすと、そのカードのグループに入る', () => {
+    // 別のグループのカードの間に落としたら、見た目どおりそのグループの項目になる
+    assert.deepEqual(dropMove(list, 'a', { id: 'c', after: false }), { ids: ['b', 'a', 'c'], groups: { a: 'ops' } });
+    assert.deepEqual(dropMove(list, 'b', { id: 'a', after: false }), { ids: ['b', 'a', 'c'], groups: {} });
+  });
+
+  test('dropMove: グループの見出しに落とすと、そのグループの末尾に入る', () => {
+    // 閉じているグループや空のグループにも移せるように
+    assert.deepEqual(dropMove(list, 'c', { group: 'dev' }), { ids: ['a', 'b', 'c'], groups: { c: 'dev' } });
+    assert.deepEqual(dropMove(list, 'a', { group: 'empty' }), { ids: ['b', 'c', 'a'], groups: { a: 'empty' } });
+  });
+
+  test('dropMove: 何も変わらない・落とす先が無いときは null', () => {
+    // 無駄な保存や、項目を失う並べ替えをしない
+    assert.equal(dropMove(list, 'a', { id: 'a', after: true }), null);
+    assert.equal(dropMove(list, 'b', { group: 'dev' }), null);
+    assert.equal(dropMove(list, 'a', { id: 'zz', after: true }), null);
+    assert.equal(dropMove(list, 'zz', { group: 'dev' }), null);
   });
 });
 

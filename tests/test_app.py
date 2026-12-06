@@ -266,6 +266,42 @@ def test_reorder_via_api(client):
     assert client.put("/api/programs/order", json={"ids": ["zzz"]}).status_code == 200
 
 
+def test_groups_via_api(client):
+    """UI が使うグループの操作(追加・並べ替え・名前変更・削除)が API 経由で動き、
+    失敗が原因の分かるエラー(不正な名前は 422、重複・Default・項目が残っているは 409、
+    未知のグループは 404)になること。"/" を含む名前も扱えること(本文で受け取るため)。
+    """
+    assert client.get("/api/groups").json() == ["Default"]
+    assert client.post("/api/groups", json={"name": "a/b"}).status_code == 201
+    assert client.post("/api/groups", json={"name": "a/b"}).status_code == 409
+    assert client.post("/api/groups", json={"name": " "}).status_code == 422
+    client.post("/api/programs", json={"id": "x", "name": "x", "command": "x"})
+
+    r = client.put("/api/groups/order", json={"names": ["a/b", "Default"]})
+    assert r.json() == ["a/b", "Default"]
+
+    r = client.post("/api/groups/rename", json={"name": "a/b", "new_name": "ops"})
+    assert r.status_code == 200 and r.json() == ["ops", "Default"]
+    body = {"name": "ops", "new_name": "Default"}
+    assert client.post("/api/groups/rename", json=body).status_code == 409
+    body = {"name": "Default", "new_name": "z"}
+    assert client.post("/api/groups/rename", json=body).status_code == 409
+    body = {"name": "nope", "new_name": "z"}
+    assert client.post("/api/groups/rename", json=body).status_code == 404
+
+    # 項目の所属を変え(ドラッグでの移動)、残っている間は削除できない
+    r = client.put("/api/programs/order", json={"ids": ["x"], "groups": {"x": "ops"}})
+    assert r.json()[0]["group"] == "ops"
+    assert client.post("/api/groups/delete", json={"name": "ops"}).status_code == 409
+    assert (
+        client.post("/api/groups/delete", json={"name": "Default"}).status_code == 409
+    )
+    client.put("/api/programs/order", json={"ids": ["x"], "groups": {"x": "Default"}})
+    assert client.post("/api/groups/delete", json={"name": "ops"}).json() == ["Default"]
+    r = client.put("/api/programs/order", json={"ids": [], "groups": {"x": ""}})
+    assert r.status_code == 422
+
+
 def test_bad_command_reports_400(client):
     """起動できないコマンドの失敗が、500 ではなく
     原因の分かるエラーとして UI に返ること。

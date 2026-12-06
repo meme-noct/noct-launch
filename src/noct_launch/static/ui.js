@@ -105,8 +105,79 @@ export function copyName(name) {
   return `${name} のコピー`;
 }
 
-export function listHtml(programs) {
-  return programs.map(cardHtml).join('') || '<p style="color:var(--mu)">プログラムが未登録です。「＋ 追加」から登録してください。</p>';
+// ---- グループ ----
+// 項目の group にグループ名を持つ。グループの並び順と空のグループはサーバーの /api/groups。
+// Default は未設定の項目の受け皿で、名前の変更・削除はできない(サーバーも拒否する)
+export const DEFAULT_GROUP = 'Default';
+export const groupOf = p => p.group || DEFAULT_GROUP;
+
+// 一覧に出すグループと、それぞれの項目(programs の順)。groups はサーバーのグループの並び。
+// 項目が使っているのに groups に無いグループ(取得の行き違い)は末尾に足す。
+// 空のグループ(Default を含む)も出す。ドラッグで項目を移す先として見出しが要るため
+export function groupView(programs, groups) {
+  const names = [...groups];
+  for (const p of programs) if (!names.includes(groupOf(p))) names.push(groupOf(p));
+  return names.map(name => ({ name, items: programs.filter(p => groupOf(p) === name) }));
+}
+
+// グループ1つ分(見出しと項目)。閉じているグループは項目を描かない
+function groupHtml(g, i, n, collapsed) {
+  const closed = collapsed.has(g.name), def = g.name === DEFAULT_GROUP;
+  const body = g.items.map(cardHtml).join('')
+    || '<div class="group-empty">項目はありません(カードの「⠿」をここへドラッグすると移動できます)</div>';
+  return `<section class="group" data-group="${esc(g.name)}">
+    <div class="group-head">
+      <button class="toggle" data-g="toggle" aria-expanded="${!closed}" title="${closed ? '開く' : '閉じる'}"><span class="arrow">${closed ? '▸' : '▾'}</span> <span class="group-name">${esc(g.name)}</span> <span class="group-count">${g.items.length}</span></button>
+      <span class="group-actions">
+        <button data-g="up" ${i === 0 ? 'disabled' : ''} title="グループを上へ">↑</button>
+        <button data-g="down" ${i === n - 1 ? 'disabled' : ''} title="グループを下へ">↓</button>
+        ${def ? '' : `<button data-g="rename">名前変更</button>
+        <button data-g="del" ${g.items.length ? 'disabled title="項目が残っているグループは削除できません"' : ''}>削除</button>`}
+      </span>
+    </div>
+    ${closed ? '' : `<div class="group-body">${body}</div>`}
+  </section>`;
+}
+
+// 一覧全体。collapsed は閉じているグループの名前の Set
+export function listHtml(programs, groups = [DEFAULT_GROUP], collapsed = new Set()) {
+  const view = groupView(programs, groups);
+  const empty = programs.length ? '' : '<p style="color:var(--mu)">プログラムが未登録です。「＋ 追加」から登録してください。</p>';
+  return empty + view.map((g, i) => groupHtml(g, i, view.length, collapsed)).join('');
+}
+
+// グループの ↑↓: name を隣(delta = -1 で上、1 で下)と入れ替えた新しい並び。
+// 端のグループや、names に無い名前なら元のまま
+export function moveGroup(names, name, delta) {
+  const a = names.indexOf(name), b = a + delta;
+  if (a < 0 || b < 0 || b >= names.length) return [...names];
+  const out = [...names];
+  [out[a], out[b]] = [out[b], out[a]];
+  return out;
+}
+
+// ドラッグで落としたときの、新しい並び(ids)と所属が変わる項目(groups: id → グループ名)。
+// target は { id, after }(カードの前・後ろ)か { group }(グループの見出し・空のグループ = 末尾へ)。
+// 何も変わらなければ null
+export function dropMove(programs, from, target) {
+  const src = programs.find(p => p.id === from);
+  if (!src) return null;
+  const ids = programs.map(p => p.id);
+  let group, out;
+  if (target.group !== undefined) {
+    group = target.group;
+    out = ids.filter(i => i !== from);
+    const last = out.findLastIndex(i => groupOf(programs.find(p => p.id === i)) === group);
+    out.splice(last < 0 ? out.length : last + 1, 0, from);
+  } else {
+    const to = programs.find(p => p.id === target.id);
+    if (!to || to.id === from) return null;
+    group = groupOf(to);
+    out = moveId(ids, from, to.id, target.after);
+  }
+  const groups = groupOf(src) === group ? {} : { [from]: group };
+  if (!Object.keys(groups).length && out.every((id, i) => id === ids[i])) return null;
+  return { ids: out, groups };
 }
 
 // テンプレートの入力値(vals: 名前 → 入力文字列)を検証して、各コマンドの {{名前}} を

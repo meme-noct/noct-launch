@@ -140,6 +140,174 @@ def test_load_repairs_bad_order(tmp_path, orders, expected):
     assert _names(tmp_path) == expected
 
 
+# ---- グループ ----------------------------------------------------------------
+
+
+def _groups_json(home) -> list:
+    return json.loads((home / "groups.json").read_text(encoding="utf-8"))
+
+
+def test_old_programs_go_to_default_group(tmp_path):
+    """group のない(この仕組みを入れる前の)programs.json や、手で書いた使えない
+    group の項目が、起動を止めずに Default グループに入ること。
+    """
+    _write_raw(
+        tmp_path,
+        [
+            _raw("a"),
+            _raw("b", group=""),
+            _raw("c", group=None),
+            _raw("d", group=3),
+            _raw("e", group=" 開発 "),
+        ],
+    )
+    m = Manager(tmp_path)
+    assert [p.group for p in m.list()] == ["Default"] * 4 + ["開発"]
+    assert m.groups() == ["Default", "開発"]
+
+
+@pytest.mark.parametrize(
+    "groups_json, expected",
+    [
+        # groups.json なし: Default と、項目が使っている順
+        (None, ["Default", "dev", "ops"]),
+        # 並びは groups.json に従い、空のグループも残す。足りないものは末尾へ
+        (["ops", "empty"], ["ops", "empty", "Default", "dev"]),
+        # 重複・使えない名前・文字列でないものは捨てる
+        (["ops", "ops", "", "a\nb", 1, None, " dev "], ["ops", "dev", "Default"]),
+        # 壊れている(配列でない・JSON でない)
+        ({"x": 1}, ["Default", "dev", "ops"]),
+        ("not json", ["Default", "dev", "ops"]),
+    ],
+)
+def test_load_groups_repairs(tmp_path, groups_json, expected):
+    """groups.json が無い・壊れている・手で書き換えられた場合も起動でき、
+    項目が使っているグループと Default が一覧から欠けないこと。
+    """
+    _write_raw(tmp_path, [_raw("a", group="dev"), _raw("b", group="ops")])
+    if groups_json is not None:
+        text = groups_json if isinstance(groups_json, str) else json.dumps(groups_json)
+        (tmp_path / "groups.json").write_text(text, encoding="utf-8")
+    assert Manager(tmp_path).groups() == expected
+
+
+def test_group_order_and_empty_groups_persist(tmp_path):
+    """空のグループとグループの並び順が保存され、ランチャーを起動し直しても残ること。
+    項目を削除してグループが空になっても、グループは消えないこと。
+    """
+    m = Manager(tmp_path)
+    m.add_group("dev")
+    m.add_group("ops")
+    p = m.create(prog(SLEEPER, group="dev"))
+    m.reorder_groups(["ops", "dev"])
+    m.delete(p.id)
+    assert _groups_json(tmp_path) == ["ops", "dev", "Default"]
+    assert Manager(tmp_path).groups() == ["ops", "dev", "Default"]
+
+
+def test_reorder_groups_ignores_unknown_duplicate_and_missing(tmp_path):
+    """画面の一覧が古いなどで不完全な名前の列が届いても、グループが消えたり
+    重複したりしないこと(項目の並べ替えと同じ規則)。
+    """
+    m = Manager(tmp_path)
+    for g in ("a", "b"):
+        m.add_group(g)
+    m.reorder_groups(["nope", "b", "b"])
+    assert m.groups() == ["b", "Default", "a"]
+
+
+def test_add_group_rejects_duplicate(tmp_path):
+    """同じ名前のグループを2つ作れないこと(Default も含む)。"""
+    m = Manager(tmp_path)
+    m.add_group("dev")
+    for name in ("dev", " dev ", "Default"):
+        with pytest.raises(RuntimeError, match="既にあります"):
+            m.add_group(name)
+    m.add_group("Dev")  # 大文字小文字は区別する
+    assert m.groups() == ["Default", "dev", "Dev"]
+
+
+def test_rename_group_moves_programs(tmp_path):
+    """グループの名前を変えると、並び順の位置を保ったまま、所属する項目も
+    新しい名前に付け替わり、起動し直しても残ること。
+    """
+    m = Manager(tmp_path)
+    m.add_group("dev")
+    m.add_group("ops")
+    a = m.create(prog(SLEEPER, group="dev"))
+    b = m.create(prog(SLEEPER, group="ops"))
+    m.rename_group("dev", "開発")
+    m2 = Manager(tmp_path)
+    assert m2.groups() == ["Default", "開発", "ops"]
+    assert m2.get(a.id).group == "開発" and m2.get(b.id).group == "ops"
+
+
+def test_rename_group_rejects_duplicate_and_default(tmp_path):
+    """既にある名前への変更は、統合せずにエラーにして何も変えないこと。
+    Default(未設定の項目の受け皿)の名前は変えられず、未知のグループは KeyError。
+    """
+    m = Manager(tmp_path)
+    m.add_group("dev")
+    m.add_group("ops")
+    p = m.create(prog(SLEEPER, group="dev"))
+    for to in ("ops", "Default"):
+        with pytest.raises(RuntimeError, match="既にあります"):
+            m.rename_group("dev", to)
+    with pytest.raises(RuntimeError, match="Default"):
+        m.rename_group("Default", "x")
+    with pytest.raises(KeyError):
+        m.rename_group("nope", "x")
+    assert m.groups() == ["Default", "dev", "ops"]
+    assert m.get(p.id).group == "dev"
+    m.rename_group("dev", "dev")  # 同じ名前は何もしない
+    assert m.groups() == ["Default", "dev", "ops"]
+
+
+def test_delete_group_only_when_empty(tmp_path):
+    """項目が残っているグループと Default は削除できず、空のグループだけを
+    削除できること(グループごと項目を消してしまう事故を防ぐ)。
+    """
+    m = Manager(tmp_path)
+    m.add_group("dev")
+    m.add_group("empty")
+    m.create(prog(SLEEPER, group="dev"))
+    with pytest.raises(RuntimeError, match="項目が残って"):
+        m.delete_group("dev")
+    with pytest.raises(RuntimeError, match="Default"):
+        m.delete_group("Default")
+    with pytest.raises(KeyError):
+        m.delete_group("nope")
+    m.delete_group("empty")
+    assert Manager(tmp_path).groups() == ["Default", "dev"]
+
+
+def test_reorder_moves_program_to_other_group(tmp_path):
+    """ドラッグでの移動のように、並べ替えと同時に所属するグループを変えられ、
+    一覧に無いグループへ移した場合はグループの一覧にも足されること。
+    """
+    m = Manager(tmp_path)
+    a, b, c = (m.create(prog(SLEEPER, name=n)).id for n in "abc")
+    m.reorder([c, a, b], {a: "dev", "nope": "dev"})
+    m2 = Manager(tmp_path)
+    assert [(p.name, p.group) for p in m2.list()] == [
+        ("c", "Default"),
+        ("a", "dev"),
+        ("b", "Default"),
+    ]
+    assert m2.groups() == ["Default", "dev"]
+
+
+def test_create_and_update_add_new_group(tmp_path):
+    """項目の追加・編集で一覧に無いグループを指定しても(API を直接呼んだ場合など)、
+    グループの一覧と食い違わないこと。
+    """
+    m = Manager(tmp_path)
+    p = m.create(prog(SLEEPER, group="x"))
+    m.update(p.id, prog(SLEEPER, id=p.id, group="y"))
+    assert m.get(p.id).group == "y"
+    assert _groups_json(tmp_path) == ["Default", "x", "y"]
+
+
 # ---- CLI の起動・停止・計測 ----------------------------------------------
 
 

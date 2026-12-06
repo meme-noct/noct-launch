@@ -26,7 +26,7 @@ from ..win.procutil import clean_env, default_cwd, kill_all, popen_command, tree
 from ..win.winproc import AttachedProcess
 from .files import read_user_text, write_json
 from .logs import LogStore, write_marker
-from .models import HISTORY_LEN, Program, ProgramIn
+from .models import DEFAULT_GROUP, HISTORY_LEN, Program, ProgramIn, check_group
 from .settings import ensure_settings_file, load_settings
 
 
@@ -80,12 +80,15 @@ class Manager:
     def __init__(self, home: Path | None = None) -> None:
         self.home = home or default_home()
         self.config_file = self.home / "programs.json"
+        # グループの並び順(空のグループも含む)。項目の所属は programs.json の group
+        self.groups_file = self.home / "groups.json"
         # 実行中のプログラムの記録。ランチャーを起動し直したときの再接続に使う
         self.runs_file = self.home / "runs.json"
         self.logs = LogStore(self.home / "logs")
         self.logs.purge()
         self._lock = threading.RLock()
         self._programs: dict[str, Program] = {}
+        self._groups: list[str] = []
         self._runs: dict[str, Run] = {}
         self._stop_evt = threading.Event()
         # アプリ全体の設定。起動時に1回だけ読む(変えたら再起動が必要)
@@ -102,6 +105,7 @@ class Manager:
         # テンプレート定義も同様に、なければ既定のコピー(コメントアウト)を作る
         templates.ensure_user_file(self.home / "custom-templates.toml")
         self._load()
+        self._load_groups()
         self._load_runs()
 
     # ---- config -------------------------------------------------------
@@ -125,10 +129,41 @@ class Manager:
         for i, p in enumerate(self._programs.values()):
             p.order = i
 
+    def _load_groups(self) -> None:
+        """groups.json を読み、項目の group と食い違わないように補う。
+
+        無い・壊れている・手で書き換えられた場合も起動は止めない。使えない名前と
+        重複は捨て、項目が使っているのに一覧に無いグループと Default は末尾に足す
+        (ファイルへは次に保存するときに書く)。
+        """
+        try:
+            data = json.loads(read_user_text(self.groups_file))
+        except (OSError, ValueError):
+            data = []
+        names = data if isinstance(data, list) else []
+        groups: list[str] = []
+        for n in names:
+            try:
+                g = check_group(n) if isinstance(n, str) else None
+            except ValueError:
+                g = None
+            if g is not None and g not in groups:
+                groups.append(g)
+        self._groups = groups
+        self._sync_groups()
+
+    def _sync_groups(self) -> None:
+        """項目が使っているグループと Default を、グループの一覧の末尾に補う。"""
+        for g in [DEFAULT_GROUP, *(p.group for p in self._programs.values())]:
+            if g not in self._groups:
+                self._groups.append(g)
+
     def _save(self) -> None:
         self._renumber()
+        self._sync_groups()
         data = [p.dump() for p in self._programs.values()]
         write_json(self.config_file, data)
+        write_json(self.groups_file, self._groups)
 
     # ---- runs (再接続用の記録) ----------------------------------------
     def _load_runs(self) -> None:
@@ -290,12 +325,83 @@ class Manager:
         if st["state"] in ("running", "starting", "stopping", "restarting"):
             raise RuntimeError(msg)
 
-    def reorder(self, ids: list[str]) -> None:
-        """ids の順に並べ替える。未知の id・重複は無視し、含まれないものは元の順で後ろに回す。"""
+    def reorder(self, ids: list[str], groups: dict[str, str] | None = None) -> None:
+        """ids の順に並べ替え、groups(id → グループ名)の項目を別のグループへ移す。
+
+        未知の id・重複は無視し、含まれないものは元の順で後ろに回す。グループの一覧に
+        無いグループへ移した場合は、一覧の末尾に足す。表示はグループごとに分けて、
+        グループの中ではこの並びの順に出す。
+        """
+        groups = {i: check_group(g) for i, g in (groups or {}).items()}
         with self._lock:
             first = [i for i in dict.fromkeys(ids) if i in self._programs]
             rest = [i for i in self._programs if i not in first]
             self._programs = {i: self._programs[i] for i in first + rest}
+            for i, g in groups.items():
+                if (p := self._programs.get(i)) and p.group != g:
+                    self._programs[i] = p.model_copy(update={"group": g})
+            self._save()
+
+    # ---- グループ -----------------------------------------------------
+    def groups(self) -> list[str]:
+        """グループの名前(表示順。空のグループと Default を含む)。"""
+        with self._lock:
+            return list(self._groups)
+
+    def _check_group_free(self, name: str) -> None:
+        if name in self._groups:
+            raise RuntimeError(f"グループ「{name}」は既にあります")
+
+    def _check_group_editable(self, name: str, action: str) -> None:
+        if name not in self._groups:
+            raise KeyError(name)
+        if name == DEFAULT_GROUP:
+            raise RuntimeError(f"「{DEFAULT_GROUP}」グループは{action}できません")
+
+    def add_group(self, name: str) -> None:
+        """空のグループを末尾に作る。同じ名前があれば RuntimeError。"""
+        name = check_group(name)
+        with self._lock:
+            self._check_group_free(name)
+            self._groups.append(name)
+            self._save()
+
+    def rename_group(self, name: str, new_name: str) -> None:
+        """グループの名前を変え、所属する項目の group も書き換える。
+
+        Default は変えられない。既にある名前にはできない(統合はしない)。
+        """
+        new_name = check_group(new_name)
+        with self._lock:
+            self._check_group_editable(name, "名前を変更")
+            if new_name == name:
+                return
+            self._check_group_free(new_name)
+            self._groups[self._groups.index(name)] = new_name
+            for i, p in self._programs.items():
+                if p.group == name:
+                    self._programs[i] = p.model_copy(update={"group": new_name})
+            self._save()
+
+    def delete_group(self, name: str) -> None:
+        """空のグループを消す。Default と、項目が残っているグループは消せない。"""
+        with self._lock:
+            self._check_group_editable(name, "削除")
+            if any(p.group == name for p in self._programs.values()):
+                raise RuntimeError(
+                    f"グループ「{name}」には項目が残っています。"
+                    "項目を別のグループへ移すか削除してから、もう一度削除してください"
+                )
+            self._groups.remove(name)
+            self._save()
+
+    def reorder_groups(self, names: list[str]) -> None:
+        """names の順にグループを並べ替える。未知の名前・重複は無視し、
+        含まれないものは元の順で後ろに回す(reorder と同じ規則)。
+        """
+        with self._lock:
+            first = [g for g in dict.fromkeys(names) if g in self._groups]
+            self._groups = first + [g for g in self._groups if g not in first]
             self._save()
 
     def delete(self, pid: str) -> None:

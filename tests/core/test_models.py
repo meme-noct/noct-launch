@@ -73,6 +73,23 @@ def test_any_single_command_is_enough(mgr):
         ).commands
 
 
+def test_group_defaults_and_is_trimmed():
+    """グループを指定しない項目は Default に入り、前後の空白は除いて保存すること。
+    空白の有無だけが違う名前のグループが別々にできるのを防ぐ。
+    """
+    assert prog(SLEEPER).group == "Default"
+    assert prog(SLEEPER, group="  開発 ").group == "開発"
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "a\nb", "a\tb", "x" * 65, None, 1])
+def test_invalid_group_rejected(bad):
+    """UI・API から届いた使えないグループ名(空・制御文字・長すぎる・文字列でない)を、
+    黙って Default に入れずにエラーにすること(利用者が気づかないまま別のグループに入らない)。
+    """
+    with pytest.raises(ValidationError):
+        prog(SLEEPER, group=bad)
+
+
 def test_programs_json_format(tmp_path, env):
     """kind のない旧形式は CLI として読め、保存時には種類に関係しない項目を書かないこと
     (docs/custom-commands.md の programs.json の形式)。

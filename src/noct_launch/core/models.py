@@ -63,8 +63,42 @@ def check_id(v: str) -> str:
     return v
 
 
+# グループ。項目の group にグループ名(表示名そのもの)を持たせる。グループ自体の
+# 並び順と空のグループは groups.json(Manager)。名前は大文字小文字を区別する
+DEFAULT_GROUP = "Default"  # 未設定の項目の受け皿。名前の変更・削除はできない
+GROUP_MAX_LEN = 64
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def check_group(v: str) -> str:
+    """UI・API から指定されたグループ名を確かめ、前後の空白を除いて返す。"""
+    v = v.strip()
+    if not v:
+        raise ValueError("グループ名を入力してください")
+    if len(v) > GROUP_MAX_LEN:
+        raise ValueError(f"グループ名は{GROUP_MAX_LEN}文字までにしてください")
+    if _CONTROL_RE.search(v):
+        raise ValueError("グループ名に改行などの制御文字は使えません")
+    return v
+
+
+def coerce_group(v: object) -> str:
+    """programs.json の group を読む。無い・空・文字列でなければ DEFAULT_GROUP。
+
+    手で編集されうるので、使えない値でも起動を止めない(order と同じ方針)。
+    """
+    if isinstance(v, str):
+        try:
+            return check_group(v)
+        except ValueError:
+            pass
+    return DEFAULT_GROUP
+
+
 class ProgramBase(BaseModel):
     name: str = Field(min_length=1)
+    # 所属するグループの名前。未設定の項目(この仕組みを入れる前の形式を含む)は Default
+    group: str = DEFAULT_GROUP
     # "cli": command を常駐プロセスとして起動する / "custom": commands の各コマンドで扱う
     # programs.json に kind がない項目(旧形式)は cli
     kind: Literal["cli", "custom"] = "cli"
@@ -74,6 +108,11 @@ class ProgramBase(BaseModel):
     cwd: str = ""
     # UI から別タブで開くリンク先。空なら無し。javascript: 等を防ぐため http(s) のみ許可
     url: str = ""
+
+    @field_validator("group", mode="before")
+    @classmethod
+    def _check_group(cls, v: object) -> str:
+        return coerce_group(v)
 
     @field_validator("url")
     @classmethod
@@ -122,6 +161,14 @@ class ProgramIn(ProgramBase):
     @classmethod
     def _check_id(cls, v: str) -> str:
         return check_id(v)
+
+    # 親の(読み込み用の寛容な)検証を同名で置き換える。UI・API からの不正な名前は、
+    # 黙って Default にせずエラーにする(省略時は既定値の Default。文字列でない値は
+    # pydantic の型の検証で弾かれる)
+    @field_validator("group")
+    @classmethod
+    def _check_group(cls, v: str) -> str:
+        return check_group(v)
 
 
 class Program(ProgramBase):

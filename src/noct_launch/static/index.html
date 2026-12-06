@@ -19,6 +19,14 @@
   .card.dragging { opacity:.4; }
   .card.drop-before { box-shadow:0 -3px 0 0 var(--ok); }
   .card.drop-after { box-shadow:0 3px 0 0 var(--ok); }
+  .group { margin-bottom:14px; }
+  .group-head { display:flex; align-items:center; gap:4px; border-bottom:1px solid var(--bd); padding-bottom:4px; margin-bottom:8px; border-radius:4px; }
+  .group-head .toggle { flex:1; text-align:left; border:none; font-weight:600; padding:3px 4px; }
+  .group-head .arrow { display:inline-block; width:1em; color:var(--mu); }
+  .group-count { color:var(--mu); font-weight:normal; font-size:14px; margin-left:4px; }
+  .group-actions { display:flex; gap:4px; font-size:14px; }
+  .group-empty { color:var(--mu); font-size:14px; border:1px dashed var(--bd); border-radius:8px; padding:10px 12px; margin-bottom:8px; }
+  .drop-into { outline:2px dashed var(--ok); outline-offset:2px; }
   .name { font-weight:600; }
   .cmd { color:var(--mu); font-family:ui-monospace,Consolas,monospace; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .badge { display:inline-block; padding:0 8px; border-radius:10px; font-size:14px; margin-left:8px; color:#fff; background:var(--mu); }
@@ -53,6 +61,7 @@
   <h1>noct-launch</h1>
   <div>
     <label class="inline" title="無効にすると、起動・停止・再起動ボタンが押されたとき確認ダイアログを表示せずにそのまま実行します"><input type="checkbox" id="confirm-ops" checked> 起動/停止時に確認メッセージを表示する</label>
+    <button id="add-group">＋ グループ</button>
     <button id="add">＋ 追加</button>
   </div>
 </header>
@@ -61,6 +70,8 @@
 
 <dialog id="edit"><form method="dialog" id="form">
   <h3 id="edit-title" style="margin-top:0"></h3>
+  <label>グループ(新しいグループは、一覧の「＋ グループ」で作ります)</label>
+  <select name="group"></select>
   <label>名前</label><input name="name" required>
   <label>ID(必須。半角・小文字の英数字と「_」「-」のみで32文字まで。先頭「-」不可)</label>
   <input name="prog_id" required maxlength="32" pattern="[a-z0-9_][a-z0-9_\-]{0,31}" title="半角の小文字英数字と _ - で32文字まで(先頭に - は不可)" autocomplete="off" spellcheck="false">

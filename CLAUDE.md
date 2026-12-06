@@ -56,7 +56,7 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 - `docs/design.md`: 実装済み・決定した仕様とその理由(開発者向け)。方針を変えるときは先に更新する。
 - `docs/roadmap.md`: 今後の予定と未解決の課題。
 - 公開仕様(利用者・外部が依存するもの)は、変えるときに同じコミットで更新する。
-  - `docs/custom-commands.md`: カスタム型のコマンドの取り決め、`programs.json` の形式、ID の書式
+  - `docs/custom-commands.md`: カスタム型のコマンドの取り決め、`programs.json` と `groups.json` の形式、ID の書式、グループの規則
   - `docs/settings.md`: `settings.toml`
   - `docs/custom-templates.md`: `custom-templates.toml`(既定は `src/noct_launch/custom/default_templates.toml`)
 - 公開仕様の文書には、利用者に必要なことだけを書く。実現手段や内部の事情は `docs/design.md` かコードのコメントに書く。些末なワークアラウンドは、全体のドキュメントでなくコードのコメントに書く。

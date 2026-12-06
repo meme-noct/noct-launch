@@ -14,11 +14,11 @@ from fastapi.responses import (
     PlainTextResponse,
     RedirectResponse,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from .core.audit import DeniedLog, OperationLog, describe_client
 from .core.manager import Manager
-from .core.models import ProgramIn
+from .core.models import ProgramIn, check_group
 from .custom.templates import load_templates
 
 STATIC = Path(__file__).parent / "static"
@@ -207,12 +207,12 @@ def _view(pid: str) -> dict:
 
 
 @contextmanager
-def _http_errors():
+def _http_errors(not_found: str = "unknown program"):
     """Manager の例外を HTTP のエラーにする。未知の id は 404、操作できない状態は 409。"""
     try:
         yield
     except KeyError:
-        raise HTTPException(404, "unknown program")
+        raise HTTPException(404, not_found)
     except RuntimeError as e:
         raise HTTPException(409, str(e))
 
@@ -297,13 +297,79 @@ def create_program(body: ProgramIn, request: Request):
 
 class OrderIn(BaseModel):
     ids: list[str]
+    # 別のグループへ移した項目(id → グループ名)。ドラッグでの移動に使う
+    groups: dict[str, str] = {}
+
+    @field_validator("groups")
+    @classmethod
+    def _check_groups(cls, v: dict[str, str]) -> dict[str, str]:
+        return {i: check_group(g) for i, g in v.items()}
 
 
 # /api/programs/{pid} より前に定義すること(順序が逆だと "order" が pid として扱われる)
 @app.put("/api/programs/order")
 def reorder_programs(body: OrderIn):
-    manager.reorder(body.ids)
+    manager.reorder(body.ids, body.groups)
     return [_view(p.id) for p in manager.list()]
+
+
+# ---- グループ ------------------------------------------------------------
+# グループ名には "/" なども使えるので、URL のパスには入れず本文で受け取る。
+# 並べ替えと同じく、操作の記録(operations.log)の対象外(即時実行される外部コマンドがなく、将来的に実行される外部コマンドにも影響しない為)
+
+
+class GroupIn(BaseModel):
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, v: str) -> str:
+        return check_group(v)
+
+
+class GroupRenameIn(GroupIn):
+    new_name: str
+
+    @field_validator("new_name")
+    @classmethod
+    def _check_new_name(cls, v: str) -> str:
+        return check_group(v)
+
+
+class GroupOrderIn(BaseModel):
+    names: list[str]
+
+
+@app.get("/api/groups")
+def list_groups():
+    return manager.groups()
+
+
+@app.post("/api/groups", status_code=201)
+def add_group(body: GroupIn):
+    with _http_errors():  # 名前の重複は 409
+        manager.add_group(body.name)
+    return manager.groups()
+
+
+@app.put("/api/groups/order")
+def reorder_groups(body: GroupOrderIn):
+    manager.reorder_groups(body.names)
+    return manager.groups()
+
+
+@app.post("/api/groups/rename")
+def rename_group(body: GroupRenameIn):
+    with _http_errors("unknown group"):  # 未知は 404、Default・名前の重複は 409
+        manager.rename_group(body.name, body.new_name)
+    return manager.groups()
+
+
+@app.post("/api/groups/delete")
+def delete_group(body: GroupIn):
+    with _http_errors("unknown group"):  # 未知は 404、Default・項目が残れば 409
+        manager.delete_group(body.name)
+    return manager.groups()
 
 
 @app.put("/api/programs/{pid}")
