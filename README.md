@@ -84,3 +84,8 @@ UI は素の JS(ES modules)で、ビルドは不要です。Node はテストに
 ## ライセンス
 
 [MIT License](LICENSE)
+
+### 同梱しているサードパーティのコード
+
+- [morphdom](https://github.com/patrick-steele-idem/morphdom)(MIT License、Copyright (c) Patrick Steele-Idem)
+  - `src/noct_launch/static/morphdom.js` に、ライセンス全文とともにそのまま同梱しています。
