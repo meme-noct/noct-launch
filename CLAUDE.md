@@ -31,7 +31,7 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
   - `settings.py`: `settings.toml` の読み込みと雛形の生成(形式は公開仕様として `docs/settings.md`)。
   - `audit.py`: 利用者の操作の記録(`operations.log`)と、弾いたアクセスの記録(`denied.log`)。どちらもローテーションあり。`app.py` から使う。
   - `files.py`: data/ 以下の設定ファイルの読み書きの定型(BOM 付きの読み込み、雛形の作成、JSON の安全な保存)。
-- `custom/`: カスタム型。コマンドの取り決めと `programs.json` の形式は公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
+- `custom/`: カスタム型。コマンドの取り決めは公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
   - `controller.py`: 操作(起動・停止・再起動をスレッドで実行)、状態の取得、統計のモニタ。`Manager.custom` から使う。`loop` が(既定で)5秒ごとに状態コマンドを実行する。
   - `commands.py`: コマンドの実行とタイムアウト、統計の解釈、実行時の状態 `CustomState`。
   - `templates.py`: テンプレートの読み込み(既定の `default_templates.toml` + 利用者のファイルを id 単位で合わせる)。`/api/templates` が編集画面を開くたびに呼ぶ。placeholder の置換と pattern の検証はブラウザ側(`index.html`)。
@@ -56,7 +56,7 @@ Windows専用の常駐CLIプログラム用ランチャー。設定済みのコ�
 - `docs/design.md`: 実装済み・決定した仕様とその理由(開発者向け)。方針を変えるときは先に更新する。
 - `docs/roadmap.md`: 今後の予定と未解決の課題。
 - 公開仕様(利用者・外部が依存するもの)は、変えるときに同じコミットで更新する。
-  - `docs/custom-commands.md`: カスタム型のコマンドの取り決め、`programs.json` と `groups.json` の形式、ID の書式、グループの規則
+  - `docs/custom-commands.md`: カスタム型のコマンドの取り決め、既定テンプレートを使うための前提
   - `docs/settings.md`: `settings.toml`
   - `docs/custom-templates.md`: `custom-templates.toml`(既定は `src/noct_launch/custom/default_templates.toml`)
 - 公開仕様の文書には、利用者に必要なことだけを書く。実現手段や内部の事情は `docs/design.md` かコードのコメントに書く。些末なワークアラウンドは、全体のドキュメントでなくコードのコメントに書く。

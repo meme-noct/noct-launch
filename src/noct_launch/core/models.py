@@ -1,7 +1,7 @@
 """項目(プログラム)の定義と、その検証。
 
-programs.json の形式と id の書式は公開仕様として docs/custom-commands.md に
-書いてある。変えるときはドキュメントも直すこと。
+programs.json の形式と id の書式は内部仕様として docs/design.md に書いてある。
+変えるときはドキュメントも直すこと(旧形式の項目を読める方針も守る)。
 """
 
 from __future__ import annotations
