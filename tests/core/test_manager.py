@@ -1,4 +1,4 @@
-"""Manager(core/manager.py)のテスト: 保存と並び順、グループ、削除、id・種類の変更。
+"""UnitManager(core/manager.py)のテスト: 保存と並び順、グループ、削除、id・種類の変更。
 
 CLI 型の起動・停止・計測・再接続は test_cli_unit.py。
 """
@@ -15,7 +15,7 @@ from helpers import (
     wait_until,
 )
 
-from noct_launch.core.manager import Manager
+from noct_launch.core.manager import UnitManager
 
 # ---- 保存と並び順 ------------------------------------------------------------
 
@@ -24,24 +24,24 @@ def test_crud_persists(tmp_path):
     """登録・編集・削除がファイルに保存され、
     ランチャーを起動し直しても反映されていること。
     """
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     p = m.create(unit(SLEEPER, name="a"))
     m.update(p.id, unit(SLEEPER, name="b", id=p.id))
-    assert [x.name for x in Manager(tmp_path).list()] == ["b"]
+    assert [x.name for x in UnitManager(tmp_path).list()] == ["b"]
 
     m.delete(p.id)
-    assert Manager(tmp_path).list() == []
+    assert UnitManager(tmp_path).list() == []
     with pytest.raises(KeyError):
         m.get(p.id)
 
 
 def _names(home) -> list[str]:
-    return [p.name for p in Manager(home).list()]
+    return [p.name for p in UnitManager(home).list()]
 
 
 def test_new_units_get_sequential_order(tmp_path):
     """表示順が常に 0 始まりの連番に保たれ、削除で欠番が残らないこと。"""
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     for n in "abc":
         m.create(unit(SLEEPER, name=n))
     assert [p.order for p in m.list()] == [0, 1, 2]
@@ -51,7 +51,7 @@ def test_new_units_get_sequential_order(tmp_path):
 
 def test_update_keeps_position(tmp_path):
     """編集しただけでアプリが一覧の別の位置へ移動しないこと。"""
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     a, b = m.create(unit(SLEEPER, name="a")), m.create(unit(SLEEPER, name="b"))
     m.update(a.id, unit(SLEEPER, name="a2", id=a.id))
     assert _names(tmp_path) == ["a2", "b"]
@@ -60,7 +60,7 @@ def test_update_keeps_position(tmp_path):
 
 def test_reorder_persists(tmp_path):
     """並び替えた結果が保存され、再起動後も同じ順で表示されること。"""
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     ids = [m.create(unit(SLEEPER, name=n)).id for n in "abc"]
     m.reorder([ids[2], ids[0], ids[1]])
     assert [p.order for p in m.list()] == [0, 1, 2]
@@ -71,7 +71,7 @@ def test_reorder_ignores_unknown_duplicate_and_missing(tmp_path):
     """画面の一覧が古いなどで不完全な id 列が届いても、
     アプリが消えたり重複したりしないこと。
     """
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     c = [m.create(unit(SLEEPER, name=n)).id for n in "abc"][2]
     # 未知 id・重複は無視。指定のなかった a, b は元の順で後ろへ
     m.reorder(["nope", c, c])
@@ -120,7 +120,7 @@ def test_load_repairs_bad_order(tmp_path, orders, expected):
         ],
     )
 
-    m = Manager(tmp_path)  # 例外にならない
+    m = UnitManager(tmp_path)  # 例外にならない
     assert [p.name for p in m.list()] == expected
     assert [p.order for p in m.list()] == [0, 1, 2]
     # 保存し直すと連番で書き出される
@@ -153,7 +153,7 @@ def test_old_units_go_to_default_group(tmp_path):
             _raw("e", group=" 開発 "),
         ],
     )
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     assert [p.group for p in m.list()] == ["Default"] * 4 + ["開発"]
     assert m.groups() == ["Default", "開発"]
 
@@ -180,28 +180,28 @@ def test_load_groups_repairs(tmp_path, groups_json, expected):
     if groups_json is not None:
         text = groups_json if isinstance(groups_json, str) else json.dumps(groups_json)
         (tmp_path / "groups.json").write_text(text, encoding="utf-8")
-    assert Manager(tmp_path).groups() == expected
+    assert UnitManager(tmp_path).groups() == expected
 
 
 def test_group_order_and_empty_groups_persist(tmp_path):
     """空のグループとグループの並び順が保存され、ランチャーを起動し直しても残ること。
     ユニットを削除してグループが空になっても、グループは消えないこと。
     """
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     m.add_group("dev")
     m.add_group("ops")
     p = m.create(unit(SLEEPER, group="dev"))
     m.reorder_groups(["ops", "dev"])
     m.delete(p.id)
     assert _groups_json(tmp_path) == ["ops", "dev", "Default"]
-    assert Manager(tmp_path).groups() == ["ops", "dev", "Default"]
+    assert UnitManager(tmp_path).groups() == ["ops", "dev", "Default"]
 
 
 def test_reorder_groups_ignores_unknown_duplicate_and_missing(tmp_path):
     """画面の一覧が古いなどで不完全な名前の列が届いても、グループが消えたり
     重複したりしないこと(ユニットの並べ替えと同じ規則)。
     """
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     for g in ("a", "b"):
         m.add_group(g)
     m.reorder_groups(["nope", "b", "b"])
@@ -210,7 +210,7 @@ def test_reorder_groups_ignores_unknown_duplicate_and_missing(tmp_path):
 
 def test_add_group_rejects_duplicate(tmp_path):
     """同じ名前のグループを2つ作れないこと(Default も含む)。"""
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     m.add_group("dev")
     for name in ("dev", " dev ", "Default"):
         with pytest.raises(RuntimeError, match="既にあります"):
@@ -223,13 +223,13 @@ def test_rename_group_moves_units(tmp_path):
     """グループの名前を変えると、並び順の位置を保ったまま、所属するユニットも
     新しい名前に付け替わり、起動し直しても残ること。
     """
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     m.add_group("dev")
     m.add_group("ops")
     a = m.create(unit(SLEEPER, group="dev"))
     b = m.create(unit(SLEEPER, group="ops"))
     m.rename_group("dev", "開発")
-    m2 = Manager(tmp_path)
+    m2 = UnitManager(tmp_path)
     assert m2.groups() == ["Default", "開発", "ops"]
     assert m2.get(a.id).group == "開発" and m2.get(b.id).group == "ops"
 
@@ -238,7 +238,7 @@ def test_rename_group_rejects_duplicate_and_default(tmp_path):
     """既にある名前への変更は、統合せずにエラーにして何も変えないこと。
     Default(グループが未設定のユニットの受け皿)の名前は変えられず、未知のグループは KeyError。
     """
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     m.add_group("dev")
     m.add_group("ops")
     p = m.create(unit(SLEEPER, group="dev"))
@@ -259,7 +259,7 @@ def test_delete_group_only_when_empty(tmp_path):
     """ユニットが残っているグループと Default は削除できず、空のグループだけを
     削除できること(グループごとユニットを消してしまう事故を防ぐ)。
     """
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     m.add_group("dev")
     m.add_group("empty")
     m.create(unit(SLEEPER, group="dev"))
@@ -270,17 +270,17 @@ def test_delete_group_only_when_empty(tmp_path):
     with pytest.raises(KeyError):
         m.delete_group("nope")
     m.delete_group("empty")
-    assert Manager(tmp_path).groups() == ["Default", "dev"]
+    assert UnitManager(tmp_path).groups() == ["Default", "dev"]
 
 
 def test_reorder_moves_program_to_other_group(tmp_path):
     """ドラッグでの移動のように、並べ替えと同時に所属するグループを変えられ、
     一覧に無いグループへ移した場合はグループの一覧にも足されること。
     """
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     a, b, c = (m.create(unit(SLEEPER, name=n)).id for n in "abc")
     m.reorder([c, a, b], {a: "dev", "nope": "dev"})
-    m2 = Manager(tmp_path)
+    m2 = UnitManager(tmp_path)
     assert [(p.name, p.group) for p in m2.list()] == [
         ("c", "Default"),
         ("a", "dev"),
@@ -293,7 +293,7 @@ def test_create_and_update_add_new_group(tmp_path):
     """ユニットの追加・編集で一覧に無いグループを指定しても(API を直接呼んだ場合など)、
     グループの一覧と食い違わないこと。
     """
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     p = m.create(unit(SLEEPER, group="x"))
     m.update(p.id, unit(SLEEPER, id=p.id, group="y"))
     assert m.get(p.id).group == "y"
@@ -322,7 +322,7 @@ def test_duplicate_id_rejected(tmp_path):
     (tmp_path / "units.json").write_text(
         json.dumps([{"id": "Web", "name": "w", "command": "x"}]), encoding="utf-8"
     )
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     with pytest.raises(RuntimeError, match="既に使われて"):
         m.create(unit(SLEEPER, id="web"))
     m.create(unit(SLEEPER, id="api"))
@@ -339,7 +339,7 @@ def test_load_accepts_bom(tmp_path):
         [{"id": "web", "name": "ウェブ", "command": "x"}], ensure_ascii=False
     )
     (tmp_path / "units.json").write_text(text, encoding="utf-8-sig")
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     assert [(p.id, p.name) for p in m.list()] == [("web", "ウェブ")]
 
 
@@ -356,7 +356,7 @@ def test_load_keeps_existing_ids(tmp_path):
         ),
         encoding="utf-8",
     )
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     assert [p.id for p in m.list()] == ["a1b2c3d4", "Hand.Written"]
     m.start("Hand.Written")
     wait_until(lambda: m.status("Hand.Written")["state"] == "exited")
@@ -367,7 +367,7 @@ def test_rename_moves_logs_and_state(tmp_path):
     """停止中のユニットの id を変えても、過去のログ・表示順・終了状態が新しい id に
     引き継がれ、ランチャーを起動し直しても新しい id のままであること。
     """
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     a = m.create(unit(EXIT0, id="aaa", name="a"))
     m.create(unit(SLEEPER, id="bbb", name="b"))
     m.start(a.id)
@@ -381,7 +381,7 @@ def test_rename_moves_logs_and_state(tmp_path):
     assert "bye" in m.read_log("new-a")
     logs = [p.name for p in (tmp_path / "logs").iterdir()]
     assert logs and all(n.startswith("new-a.") for n in logs)
-    assert [p.id for p in Manager(tmp_path).list()] == ["new-a", "bbb"]
+    assert [p.id for p in UnitManager(tmp_path).list()] == ["new-a", "bbb"]
 
 
 def test_rename_rejected_while_running(mgr):

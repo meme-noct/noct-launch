@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from noct_launch.app import TOKEN, app
-from noct_launch.core.manager import Manager
+from noct_launch.core.manager import UnitManager
 from noct_launch.custom.templates import USE_RE, ensure_user_file, load_templates
 
 MINIMAL = """
@@ -265,7 +265,7 @@ def test_user_file_is_generated_commented_out(tmp_path):
 
 
 def test_manager_creates_templates_file(tmp_path):
-    """Manager の起動でデータフォルダに custom-templates.toml が作られること。"""
+    """UnitManager の起動でデータフォルダに custom-templates.toml が作られること。"""
 
-    Manager(tmp_path)
+    UnitManager(tmp_path)
     assert (tmp_path / "custom-templates.toml").exists()

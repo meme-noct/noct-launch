@@ -14,7 +14,7 @@ from helpers import (
     wait_until,
 )
 
-from noct_launch.core.manager import Manager
+from noct_launch.core.manager import UnitManager
 from noct_launch.custom import controller
 
 
@@ -24,7 +24,7 @@ def test_status_follows_exit_code(mgr, env):
     """
     flag, cmds = env
     p = mgr.create(custom_unit(cmds))
-    mgr.custom.check_status(p.id)
+    mgr.custom_unit.check_status(p.id)
     st = mgr.status(p.id)
     assert (st["state"], st["detail"], st["busy"], st["error"]) == (
         "stopped",
@@ -33,7 +33,7 @@ def test_status_follows_exit_code(mgr, env):
         "",
     )
     flag.touch()
-    mgr.custom.check_status(p.id)
+    mgr.custom_unit.check_status(p.id)
     st = mgr.status(p.id)
     assert st["state"] == "running" and st["detail"] == "Up"
 
@@ -48,13 +48,13 @@ def test_status_timeout_is_unknown_and_killed(mgr, tmp_path):
     """状態コマンドが固まっても、結果を「不明」とし、
     固まったプロセスを残さない(定期実行で溜まっていかない)こと。
     """
-    mgr.custom.settings = replace(mgr.custom.settings, check_timeout=0.5)
+    mgr.custom_unit.settings = replace(mgr.custom_unit.settings, check_timeout=0.5)
     pidfile = repr(str(tmp_path / "pid.txt"))
     hang = pyc(
         f"import os,time; open({pidfile},'w').write(str(os.getpid())); time.sleep(60)"
     )
     p = mgr.create(custom_unit({"start": "x", "stop": "x", "status": hang}))
-    mgr.custom.check_status(p.id)
+    mgr.custom_unit.check_status(p.id)
     assert mgr.status(p.id)["state"] == "unknown"
     child = int((tmp_path / "pid.txt").read_text())
     wait_until(lambda: not psutil.pid_exists(child), timeout=5)
@@ -63,9 +63,9 @@ def test_status_timeout_is_unknown_and_killed(mgr, tmp_path):
 def test_status_check_does_not_overlap(mgr, env):
     """前回の状態コマンドが終わる前に次を起動しないこと(遅いコマンドが溜まらないように)。"""
     p = mgr.create(custom_unit(env[1]))
-    st = mgr.custom.state(p.id)
+    st = mgr.custom_unit.state(p.id)
     st.busy.add("status")  # 前回の実行がまだ終わっていない
-    mgr.custom.check_status(p.id)
+    mgr.custom_unit.check_status(p.id)
     assert st.state is None  # 実行されていない
 
 
@@ -94,7 +94,7 @@ def test_keeps_starting_until_status_is_running(mgr, env):
     (VM の ps1 が終わってから ssh が通るまでに「停止」と出さない)。
     待つのは上限まで。待っている間は停止などの操作を受け付けること。
     """
-    mgr.custom.settings = replace(mgr.custom.settings, transition_timeout=1.0)
+    mgr.custom_unit.settings = replace(mgr.custom_unit.settings, transition_timeout=1.0)
     _, cmds = env
     p = mgr.create(custom_unit(cmds, start=pyc("pass")))  # フラグを作らない
     mgr.start(p.id)
@@ -162,7 +162,7 @@ def test_metrics_are_parsed_when_monitoring(mgr, env):
 
 def _fresh(mgr, p, **kw):
     """登録直後の「ランチャーの起動直後」扱いを終わらせ、モニタの自動切り替えを単独で試す。"""
-    st = mgr.custom.state(p.id)
+    st = mgr.custom_unit.state(p.id)
     st.startup_until = 0.0
     for k, v in kw.items():
         setattr(st, k, v)
@@ -177,7 +177,7 @@ def test_monitor_is_off_by_default(mgr, env):
     flag.touch()
     p = mgr.create(custom_unit(cmds, metrics=pyc(METRICS_OK)))
     _fresh(mgr, p)
-    mgr.custom.check_status(p.id)
+    mgr.custom_unit.check_status(p.id)
     st = mgr.status(p.id)
     assert st["state"] == "running" and st["monitor"] is False and "cpu" not in st
 
@@ -189,7 +189,7 @@ def test_monitor_turns_on_when_running_at_startup(mgr, env):
     flag, cmds = env
     flag.touch()
     p = mgr.create(custom_unit(cmds, metrics=pyc(METRICS_OK)))
-    mgr.custom.check_status(p.id)  # 登録直後 = 起動直後の時間内
+    mgr.custom_unit.check_status(p.id)  # 登録直後 = 起動直後の時間内
     assert mgr.status(p.id)["monitor"] is True
     assert mgr.status(p.id)["cpu"] == 12.5
 
@@ -210,15 +210,15 @@ def test_monitor_turns_off_after_continuous_failure(mgr, env):
     止まった環境に対してメトリクスコマンドを実行し続けないこと。
     一度取れ損ねただけでは外れないこと。
     """
-    mgr.custom.settings = replace(mgr.custom.settings, transition_timeout=0.5)
+    mgr.custom_unit.settings = replace(mgr.custom_unit.settings, transition_timeout=0.5)
     flag, cmds = env
     flag.touch()
     p = mgr.create(custom_unit(cmds, metrics=pyc("import sys; sys.exit(1)")))
     _fresh(mgr, p, monitor=True)
-    mgr.custom.check_status(p.id)
+    mgr.custom_unit.check_status(p.id)
     assert mgr.status(p.id)["monitor"] is True  # まだ外さない
     time.sleep(0.6)
-    mgr.custom.check_status(p.id)
+    mgr.custom_unit.check_status(p.id)
     assert mgr.status(p.id)["monitor"] is False
 
 
@@ -242,7 +242,7 @@ def test_stopped_environment_does_not_count_as_metrics(mgr, env):
     _, cmds = env  # フラグなし = 停止
     p = mgr.create(custom_unit(cmds, metrics=pyc(METRICS_OK)))
     _fresh(mgr, p, arm_until=time.monotonic() + 30)
-    mgr.custom.check_status(p.id)
+    mgr.custom_unit.check_status(p.id)
     assert mgr.status(p.id)["monitor"] is False
 
 
@@ -298,7 +298,7 @@ def test_stop_command_is_optional(mgr, env):
     assert wait_idle(mgr, p.id)["state"] == "running"
     # 外から止められても、状態に反映される
     flag.unlink()
-    mgr.custom.check_status(p.id)
+    mgr.custom_unit.check_status(p.id)
     assert mgr.status(p.id)["state"] == "stopped"
 
 
@@ -442,7 +442,7 @@ def test_op_timeout_kills_hung_operation(tmp_path):
     (tmp_path / "settings.toml").write_text(
         "[custom]\nop_timeout = 0.5\n", encoding="utf-8"
     )
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     hang, ok = pyc("import time; time.sleep(60)"), pyc("pass")
     p = m.create(custom_unit({"start": hang, "stop": ok, "status": ok}, id="vm"))
     m.start(p.id)

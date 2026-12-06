@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from noct_launch.core.manager import Manager
+from noct_launch.core.manager import UnitManager
 from noct_launch.core.migrate import migrate_units_file
 
 OLD_CUSTOM = {
@@ -26,7 +26,7 @@ def test_old_file_is_migrated_and_kept_as_backup(tmp_path):
     そのまま引き継がれること。旧ファイルは .bak として残し、戻せるようにする。
     """
     _write_old(tmp_path, [OLD_CLI, OLD_CUSTOM])
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     assert [u.id for u in m.list()] == ["web", "vm"]
     assert m.get("vm").commands.metrics == "m"
     assert not (tmp_path / "programs.json").exists()
@@ -44,7 +44,7 @@ def test_existing_units_file_wins(tmp_path):
     """
     (tmp_path / "units.json").write_text(json.dumps([OLD_CLI]), encoding="utf-8")
     _write_old(tmp_path, [OLD_CUSTOM])
-    assert [u.id for u in Manager(tmp_path).list()] == ["web"]
+    assert [u.id for u in UnitManager(tmp_path).list()] == ["web"]
     assert (tmp_path / "programs.json").exists()
 
 
@@ -60,7 +60,7 @@ def test_new_metrics_key_wins_over_old(tmp_path):
 def test_old_file_with_bom_is_migrated(tmp_path):
     """手で編集して BOM 付きで保存された旧ファイルも移行できること。"""
     _write_old(tmp_path, [OLD_CLI], encoding="utf-8-sig")
-    assert [u.id for u in Manager(tmp_path).list()] == ["web"]
+    assert [u.id for u in UnitManager(tmp_path).list()] == ["web"]
 
 
 def test_broken_old_file_is_left_untouched(tmp_path):

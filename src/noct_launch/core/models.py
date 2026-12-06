@@ -64,7 +64,7 @@ def check_id(v: str) -> str:
 
 
 # グループ。ユニットの group にグループ名(画面に出す名前そのもの)を持たせる。グループ自体の
-# 並び順と空のグループは groups.json(Manager)。名前は大文字小文字を区別する
+# 並び順と空のグループは groups.json(UnitManager)。名前は大文字小文字を区別する
 DEFAULT_GROUP = (
     "Default"  # グループが未設定のユニットの受け皿。名前の変更・削除はできない
 )

@@ -6,7 +6,7 @@ import pytest
 from helpers import SLEEPER, custom_unit, unit
 from pydantic import ValidationError
 
-from noct_launch.core.manager import Manager
+from noct_launch.core.manager import UnitManager
 from noct_launch.core.models import Commands, UnitIn
 
 
@@ -107,11 +107,11 @@ def test_units_json_format(tmp_path, env):
     (tmp_path / "units.json").write_text(
         json.dumps([{"id": "old", "name": "old", "command": "x"}]), encoding="utf-8"
     )
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     assert m.get("old").kind == "cli"
     m.create(custom_unit(env[1]))
     saved = json.loads((tmp_path / "units.json").read_text(encoding="utf-8"))
     assert saved[0]["kind"] == "cli" and "commands" not in saved[0]
     assert saved[1]["kind"] == "custom" and "command" not in saved[1]
     assert saved[1]["commands"]["status"] == env[1]["status"]
-    assert [p.kind for p in Manager(tmp_path).list()] == ["cli", "custom"]
+    assert [p.kind for p in UnitManager(tmp_path).list()] == ["cli", "custom"]

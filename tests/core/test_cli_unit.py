@@ -1,5 +1,5 @@
 """CLI 型(core/cli_unit.py)のテスト: 起動・停止・計測、作業フォルダ、ランチャーの終了に
-巻き込まないことと再接続。操作は Manager 経由で動かす。
+巻き込まないことと再接続。操作は UnitManager 経由で動かす。
 """
 
 import json
@@ -13,7 +13,7 @@ import pytest
 from helpers import BREAKABLE, EXIT0, EXIT3, PY, SLEEPER, TREE, pyc, unit, wait_until
 
 from noct_launch.core import cli_unit
-from noct_launch.core.manager import Manager
+from noct_launch.core.manager import UnitManager
 
 # ---- 起動・停止・計測 --------------------------------------------------------
 
@@ -191,9 +191,9 @@ def _start_in_other_launcher(home: Path, command: str) -> tuple[str, int]:
     code = (
         "import sys, time\n"
         "from pathlib import Path\n"
-        "from noct_launch.core.manager import Manager\n"
+        "from noct_launch.core.manager import UnitManager\n"
         "from noct_launch.core.models import UnitIn\n"
-        f"m = Manager(Path({str(home)!r}))\n"
+        f"m = UnitManager(Path({str(home)!r}))\n"
         f"p = m.create(UnitIn(id='t', name='t', command={command!r}))\n"
         "m.start(p.id)\n"
         "print(p.id, m.status(p.id)['pid'], flush=True)\n"
@@ -233,7 +233,7 @@ def test_survives_launcher_kill_and_reattaches(tmp_path, monkeypatch):
     unit_id, child = _start_in_other_launcher(tmp_path, BREAKABLE)
     try:
         assert psutil.pid_exists(child)
-        m = Manager(tmp_path)
+        m = UnitManager(tmp_path)
         st = m.status(unit_id)
         assert st["state"] == "running" and st["pid"] == child
         assert st["uptime"] >= 0
@@ -259,7 +259,7 @@ def test_reattached_unit_reports_exit_code(tmp_path):
     )
     unit_id, child = _start_in_other_launcher(tmp_path, cmd)
     try:
-        m = Manager(tmp_path)
+        m = UnitManager(tmp_path)
         assert m.status(unit_id)["state"] == "running"
         flag.touch()
         st = wait_until(lambda: (s := m.status(unit_id))["state"] != "running" and s)
@@ -277,7 +277,7 @@ def test_reattach_rejects_reused_or_dead_pid(tmp_path):
     """実行情報に保存した PID が別のプロセスに使い回されていたり、既に終了していたりする場合に、
     無関係なプロセスを自分のものとして扱わない(停止で殺さない)こと。
     """
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     alive, dead = (m.create(unit(SLEEPER, name=n)).id for n in ("alive", "dead"))
     # 既に終了したプロセス(PID と作成時刻は終了前に控える)
     gone = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -297,7 +297,7 @@ def test_reattach_rejects_reused_or_dead_pid(tmp_path):
         },
     )
 
-    m2 = Manager(tmp_path)
+    m2 = UnitManager(tmp_path)
     assert m2.status(alive)["state"] == "stopped"
     assert m2.status(dead)["state"] == "stopped"
     m2.stop_all()  # 管理下にないので何も起きない
@@ -311,8 +311,8 @@ def test_reattach_rejects_reused_or_dead_pid(tmp_path):
 )
 def test_broken_runs_file_does_not_block_startup(tmp_path, data):
     """実行情報が壊れていても、ランチャーが起動できなくならないこと。"""
-    unit_id = Manager(tmp_path).create(unit(SLEEPER)).id
+    unit_id = UnitManager(tmp_path).create(unit(SLEEPER)).id
     if isinstance(data, dict) and "__id__" in data:
         data = {unit_id: data["__id__"]}
     _write_runs(tmp_path, data)
-    assert Manager(tmp_path).status(unit_id)["state"] == "stopped"
+    assert UnitManager(tmp_path).status(unit_id)["state"] == "stopped"

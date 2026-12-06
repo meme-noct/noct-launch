@@ -1,7 +1,7 @@
 """CLI 型のユニットの起動・停止、状態の取得、メトリクスの計測、runs.json による再接続。
 
-ユニット設定(Unit)の保存は Manager が持ち、ここは実行時の状態だけを扱う
-(custom.controller の CustomController と同じ分担)。
+ユニット設定(Unit)の保存は UnitManager が持ち、ここは実行時の状態だけを扱う
+(custom.controller の CustomUnitController と同じ分担)。
 """
 
 from __future__ import annotations
@@ -59,8 +59,8 @@ class Run:
 class CliUnitController:
     """CLI 型のユニットすべての実行時の状態(Run)。
 
-    ロックの順序: get_unit(Manager のロックを取る)は、self._lock を持ったまま
-    呼ばない。Manager はロックを持ったままこちらを呼ぶため。
+    ロックの順序: get_unit(UnitManager のロックを取る)は、self._lock を持ったまま
+    呼ばない。UnitManager はロックを持ったままこちらを呼ぶため。
     """
 
     def __init__(
@@ -74,7 +74,7 @@ class CliUnitController:
         self._lock = threading.RLock()
         self._runs: dict[str, Run] = {}
 
-    # ---- 状態の出し入れ(Manager のユニットの編集・削除に合わせる) ------------
+    # ---- 状態の出し入れ(UnitManager のユニットの編集・削除に合わせる) ------------
     def forget(self, unit_id: str) -> None:
         with self._lock:
             self._runs.pop(unit_id, None)
@@ -302,7 +302,7 @@ class CliUnitController:
         return {"state": state, "exit_code": code}
 
     def sample_all(self) -> None:
-        """実行中のものをすべて計測する(Manager.sampler_loop から定期的に呼ぶ)。"""
+        """実行中のものをすべて計測する(UnitManager.sampler_loop から定期的に呼ぶ)。"""
         with self._lock:
             runs = [r for r in self._runs.values() if r.running()]
         for r in runs:

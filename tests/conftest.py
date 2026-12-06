@@ -7,7 +7,7 @@ import pytest
 from helpers import pyc
 
 from noct_launch.core import cli_unit
-from noct_launch.core.manager import Manager
+from noct_launch.core.manager import UnitManager
 from noct_launch.custom import controller
 
 
@@ -21,7 +21,7 @@ def _short_stop_timeout(monkeypatch):
 
 @pytest.fixture
 def mgr(tmp_path):
-    m = Manager(tmp_path)
+    m = UnitManager(tmp_path)
     yield m
     m.stop_all()
 

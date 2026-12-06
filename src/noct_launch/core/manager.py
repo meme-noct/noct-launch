@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from ..custom import templates
-from ..custom.controller import CustomController
+from ..custom.controller import CustomUnitController
 from . import migrate
 from .cli_unit import CliUnitController
 from .files import read_user_text, write_json
@@ -40,7 +40,7 @@ def _coerce_order(v: object) -> float:
     return v if math.isfinite(v) else math.inf
 
 
-class Manager:
+class UnitManager:
     def __init__(self, home: Path | None = None) -> None:
         self.home = home or default_home()
         self.units_file = self.home / "units.json"
@@ -60,7 +60,7 @@ class Manager:
         # ファイルがなければ、既定値をコメントで書いた雛形を作る
         ensure_settings_file(self.home / "settings.toml")
         # カスタム型の実行時の状態
-        self.custom = CustomController(
+        self.custom_unit = CustomUnitController(
             load_settings(self.home / "settings.toml"),
             self.logs,
             self.get,
@@ -73,9 +73,9 @@ class Manager:
         self._load_groups()
         self.cli_unit.restore({p.id for p in self._units.values() if p.kind == "cli"})
 
-    def _ctl(self, unit_id: str) -> CliUnitController | CustomController:
+    def _ctl(self, unit_id: str) -> CliUnitController | CustomUnitController:
         """ユニットの種類の担当。未知の id なら KeyError。"""
-        return self.custom if self.get(unit_id).kind == "custom" else self.cli_unit
+        return self.custom_unit if self.get(unit_id).kind == "custom" else self.cli_unit
 
     # ---- config -------------------------------------------------------
     def _load(self) -> None:
@@ -194,7 +194,7 @@ class Manager:
         }
         # 実行時の状態も引き継ぐ(種類を変えたときは forget 済みなので何もしない)
         self.cli_unit.rename(old_id, p.id)
-        self.custom.rename(old_id, p.id)
+        self.custom_unit.rename(old_id, p.id)
         self._save()
 
     def reorder(self, ids: list[str], groups: dict[str, str] | None = None) -> None:
@@ -284,7 +284,7 @@ class Manager:
         with self._lock:
             self._units.pop(unit_id, None)
             self.cli_unit.forget(unit_id)
-            self.custom.forget(unit_id)
+            self.custom_unit.forget(unit_id)
             self._save()
 
     # ---- 操作(種類ごとの担当に振り分ける) ------------------------------------
@@ -313,7 +313,7 @@ class Manager:
         """メトリクスのモニタ(カスタム型)を手動で切り替える(画面のチェックボックス)。"""
         if self.get(unit_id).kind != "custom":
             raise RuntimeError("カスタム型のユニットだけに使えます")
-        self.custom.set_monitor(unit_id, enabled)
+        self.custom_unit.set_monitor(unit_id, enabled)
 
     def stop_all(self) -> None:
         """CLI をすべて停止する。ランチャーの終了時には呼ばない(管理対象は動かし続ける)。"""
@@ -336,4 +336,4 @@ class Manager:
 
     def custom_loop(self) -> None:
         """カスタム型の状態を定期的に取得する。"""
-        self.custom.loop()
+        self.custom_unit.loop()

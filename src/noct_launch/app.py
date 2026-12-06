@@ -17,7 +17,7 @@ from fastapi.responses import (
 from pydantic import BaseModel, field_validator
 
 from .core.audit import DeniedLog, OperationLog, describe_client
-from .core.manager import Manager
+from .core.manager import UnitManager
 from .core.models import UnitIn, check_group
 from .custom.templates import load_templates
 
@@ -76,7 +76,7 @@ def _cookie_name(request: Request) -> str:
     return f"noct_launch_token_{request.url.port or 80}"
 
 
-manager: Manager | None = None
+manager: UnitManager | None = None
 audit: OperationLog | None = None
 denied: DeniedLog | None = None
 
@@ -84,7 +84,7 @@ denied: DeniedLog | None = None
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global manager, audit, denied
-    manager = Manager()
+    manager = UnitManager()
     audit = OperationLog(manager.home / "operations.log")
     denied = DeniedLog(manager.home / "denied.log")
     for loop in (manager.sampler_loop, manager.custom_loop):
@@ -208,7 +208,7 @@ def _view(unit_id: str) -> dict:
 
 @contextmanager
 def _http_errors(not_found: str = "unknown unit"):
-    """Manager の例外を HTTP のエラーにする。未知の id は 404、操作できない状態は 409。"""
+    """UnitManager の例外を HTTP のエラーにする。未知の id は 404、操作できない状態は 409。"""
     try:
         yield
     except KeyError:

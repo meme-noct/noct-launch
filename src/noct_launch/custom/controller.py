@@ -1,7 +1,7 @@
 """カスタム型のユニットの操作(起動・停止・再起動)、状態の取得、メトリクスのモニタ。
 
 コマンドの取り決めは docs/custom-commands.md に書いてある。ユニット設定(Unit)の
-保存は Manager が持ち、ここは実行時の状態(保存しない)だけを扱う。
+保存は UnitManager が持ち、ここは実行時の状態(保存しない)だけを扱う。
 """
 
 from __future__ import annotations
@@ -51,11 +51,11 @@ def _error_message(name: str, code: int | None) -> str:
     return f"{label}コマンドが終了コード {code} で失敗しました"
 
 
-class CustomController:
+class CustomUnitController:
     """カスタム型のユニットすべての実行時の状態と、それを動かすスレッド。
 
-    ロックの順序: get_unit / list_units(Manager のロックを取る)は、
-    self._lock を持ったまま呼ばない。Manager はロックを持ったままこちらを呼ぶため。
+    ロックの順序: get_unit / list_units(UnitManager のロックを取る)は、
+    self._lock を持ったまま呼ばない。UnitManager はロックを持ったままこちらを呼ぶため。
     """
 
     def __init__(
@@ -74,7 +74,7 @@ class CustomController:
         self._lock = threading.Lock()  # self._states の出し入れ用
         self._states: dict[str, CustomState] = {}
 
-    # ---- 状態の出し入れ(Manager のユニットの編集・削除に合わせる) ------------
+    # ---- 状態の出し入れ(UnitManager のユニットの編集・削除に合わせる) ------------
     def _get(self, unit_id: str) -> tuple[Unit, CustomState]:
         unit = self._get_unit(unit_id)
         with self._lock:
