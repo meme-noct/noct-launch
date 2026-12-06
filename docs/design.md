@@ -7,6 +7,7 @@
 
 | 内容 | 参照先 |
 |---|---|
+| 用語(文書・コード・UI で共通) | [glossary.md](glossary.md) |
 | カスタム型のコマンド・状態・統計、既定テンプレートを使うための前提 | [custom-commands.md](custom-commands.md) |
 | `programs.json` / `groups.json` の形式・ID の書式・グループの規則 | この文書の「項目の種類」「グループ」「項目の ID」(内部仕様。利用者向けには公開していない) |
 | `settings.toml`(タイムアウト・取得間隔) | [settings.md](settings.md) |
