@@ -34,6 +34,12 @@ function render() {
   morphdom($('#list'), `<div>${listHtml(units, groups, collapsed)}</div>`, { childrenOnly: true, getNodeKey: nodeKey });
 }
 
+// 一覧の上のエラーの通知(#err)。操作を妨げない通知として使い、空なら隠す。
+// 定期的な取得が成功したときに消すのは接続エラーだけ(操作のエラーは、次の操作が成功するか「×」で閉じるまで残す)
+let connErr = false;
+function showErr(msg, conn = false) { $('#err-msg').textContent = msg; $('#err').hidden = !msg; connErr = conn; }
+$('#err-close').onclick = () => showErr('');
+
 // 一覧の状態(units / groups)の世代番号。取得を始めるときと、画面側で状態を先に書き換えたとき
 // (actOptimistic)に進める。
 // 取得中に新しい世代番号に書き換わっていた場合は競合とみなし、こちらの取得結果は反映しない。
@@ -45,19 +51,19 @@ async function refresh() {
     const [u, g] = await Promise.all([api('GET', '/api/units'), api('GET', '/api/groups')]);
     if (my > shownSeq) {
       [units, groups, shownSeq] = [u, g, my];
-      $('#err').textContent = '';
+      if (connErr) showErr('');
       // ドラッグ中は描き直さない(ドラッグ中の目印のクラス dragging / drop-* が消えるため)
       if (!dragId) render();
     }
   }
-  catch (e) { $('#err').textContent = 'サーバーに接続できません: ' + e.message; }
+  catch (e) { showErr('サーバーに接続できません: ' + e.message, true); }
   if (logId && $('#log').open) loadLog();
 }
 
 // 一覧からの操作(fn は API の呼び出し)を実行し、結果を #err に出して一覧を更新する
 async function act(fn) {
-  try { await fn(); $('#err').textContent = ''; }
-  catch (e) { $('#err').textContent = e.message; }
+  try { await fn(); showErr(''); }
+  catch (e) { showErr(e.message); }
   refresh();
 }
 
