@@ -17,6 +17,7 @@ from .opener import open_when_ready
 MUTEX_NAME = "Local\\noct-launch-tray"
 OPEN_EVENT_NAME = "Local\\noct-launch-tray-open"
 WAIT_OBJECT_0 = 0
+WAIT_TIMEOUT = 0x102
 ERROR_ALREADY_EXISTS = 183
 
 
@@ -47,18 +48,32 @@ def main() -> None:
     ap = argparse.ArgumentParser(prog="noct-launch-tray")
     ap.add_argument("--port", type=int, default=29831)
     args = ap.parse_args()
-    # 二重起動防止(ハンドルはプロセス終了まで保持する)
-    kernel32 = ctypes.windll.kernel32
+
+    # use_last_error=True: GetLastError は ctypes 経由で呼ぶと間の処理で値が変わりうるので、
+    # 呼び出し直後のエラーコードを ctypes に保存させ、get_last_error() で読む
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
     kernel32.CreateEventW.restype = ctypes.c_void_p
     kernel32.SetEvent.argtypes = [ctypes.c_void_p]
     kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-    # 「UIを開いて」の合図。起動済みのインスタンスのトークンは新しいほうからは
+
+    # Event, Mutexのハンドルは、Windowsではプロセス終了時に自動でクローズされる。
+    # このため、それらのハンドルをプロセス終了時まで保持し、コード上で閉じていない。
+
+    # 「UIを開く」イベント。起動済みのインスタンスのトークンは新しいほうからは
     # 知りようがない(ファイルに書かない方針)ので、起動済みの側にトークン付きで開かせる。
-    # 先に作っておけば、先行側が待ち始める前に合図しても取りこぼさない(自動リセット)
+    # 先に作っておけば、先行側が待ち始める前に合図しても取りこぼさない(自動リセット)。
+    #
+    # 重複起動した場合は登録済みのイベントを指すハンドルが返ってくる。
+    # すべてのハンドルが閉じられると、イベントは自動的に破棄される。
     open_event = kernel32.CreateEventW(None, False, False, OPEN_EVENT_NAME)
+    if not open_event:
+        #イベント生成失敗。不審なので自動復旧せず止める
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    # 二重起動防止
     mutex = kernel32.CreateMutexW(None, False, MUTEX_NAME)
-    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
         kernel32.SetEvent(open_event)
         return
 
@@ -88,10 +103,17 @@ def main() -> None:
         webbrowser.open(url)
 
     def watch_open_event() -> None:
-        # 2つ目の起動からの合図でUIを開く。終了時に止まるよう短い間隔で待つ
+        # 重複起動を検知した場合、新しいプロセスからのシグナルでUIを開く
         while not server.should_exit:
-            if kernel32.WaitForSingleObject(open_event, 500) == WAIT_OBJECT_0:
+            result = kernel32.WaitForSingleObject(open_event, 500)
+            if result == WAIT_OBJECT_0:
                 open_ui()
+            elif result != WAIT_TIMEOUT:
+                # WAIT_FAILED など。
+                # 再試行すると想定より短い待ち時間でループしてCPUに負荷をかけるので
+                # 例外にして待ち受けを止める
+                # (スレッドの例外は tray.log に出る。ランチャー本体は動き続ける)
+                raise ctypes.WinError(ctypes.get_last_error())
 
     threading.Thread(target=watch_open_event, name="open-event", daemon=True).start()
 
