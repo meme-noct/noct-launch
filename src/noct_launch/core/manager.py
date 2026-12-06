@@ -11,6 +11,7 @@ import math
 import os
 import threading
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 from ..custom import templates
@@ -38,6 +39,29 @@ def _coerce_order(v: object) -> float:
     if isinstance(v, bool) or not isinstance(v, int | float):
         return math.inf
     return v if math.isfinite(v) else math.inf
+
+
+# 別タブで2画面開いている等で、フロントエンドが古い設定に基づいた並べ替えリストを送ってきたときのエラーメッセージ。
+# フロント側も定期的に更新されるので、ユーザーには最新のデータでやり直してもらう。
+STALE_LIST = (
+    "データ更新の衝突を検出したので、並べ替え処理をキャンセルしました"
+    "一覧を更新したので、もう一度操作してください"
+)
+
+
+def _check_same_members(current: Iterable[str], wanted: list[str]) -> None:
+    """wanted が current を並べ替えただけのもの(過不足・重複なし)でなければ RuntimeError。
+
+    フロントエンド側でのデータの更新間隔（数秒）の間に、
+    別のタブなどでユニット設定やグループを追加・削除・リネームし、
+    それとは違うタブで並び替えたときに例外になる。
+
+    個人用のツールなので、上記のような状況には滅多にならないはず。
+    変な手当てをすると問題が起きたとき追跡困難になるのでエラーにする。
+    """
+    current = list(current)
+    if len(wanted) != len(current) or set(wanted) != set(current):
+        raise RuntimeError(STALE_LIST)
 
 
 class UnitManager:
@@ -200,17 +224,20 @@ class UnitManager:
     def reorder(self, ids: list[str], groups: dict[str, str] | None = None) -> None:
         """ids の順に並べ替え、groups(id → グループ名)のユニットを別のグループへ移す。
 
-        未知の id・重複は無視し、含まれないものは元の順で後ろに回す。グループの一覧に
-        無いグループへ移した場合は、一覧の末尾に足す。表示はグループごとに分けて、
-        グループの中ではこの並びの順に出す。
+        ids はすべてのユニットの id を1つずつ含むこと。groups の id とグループは、
+        どちらも今あるものであること。そうでなければ(画面の一覧が古い)RuntimeError で、
+        何も変えない。表示はグループごとに分けて、グループの中ではこの並びの順に出す。
         """
         groups = {i: check_group(g) for i, g in (groups or {}).items()}
         with self._lock:
-            first = [i for i in dict.fromkeys(ids) if i in self._units]
-            rest = [i for i in self._units if i not in first]
-            self._units = {i: self._units[i] for i in first + rest}
+            _check_same_members(self._units, ids)
+            if not (groups.keys() <= self._units.keys()) or any(
+                g not in self._groups for g in groups.values()
+            ):
+                raise RuntimeError(STALE_LIST)
+            self._units = {i: self._units[i] for i in ids}
             for i, g in groups.items():
-                if (p := self._units.get(i)) and p.group != g:
+                if (p := self._units[i]).group != g:
                     self._units[i] = p.model_copy(update={"group": g})
             self._save()
 
@@ -268,12 +295,14 @@ class UnitManager:
             self._save()
 
     def reorder_groups(self, names: list[str]) -> None:
-        """names の順にグループを並べ替える。未知の名前・重複は無視し、
-        含まれないものは元の順で後ろに回す(reorder と同じ規則)。
+        """names の順にグループを並べ替える。
+
+        names はすべてのグループを1つずつ含むこと。そうでなければ(画面の一覧が古い)
+        RuntimeError で、何も変えない(reorder と同じ規則)。
         """
         with self._lock:
-            first = [g for g in dict.fromkeys(names) if g in self._groups]
-            self._groups = first + [g for g in self._groups if g not in first]
+            _check_same_members(self._groups, names)
+            self._groups = list(names)
             self._save()
 
     def delete(self, unit_id: str) -> None:

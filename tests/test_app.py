@@ -238,6 +238,7 @@ def test_operations_are_recorded(client, tmp_path):
 def test_reorder_via_api(client):
     """並び替え API が反映されること。
     パス order が unit_id と解釈されるルート定義順の誤りも検出する。
+    画面の一覧が古いときは 409 になり、画面がエラーとして通知できること。
     """
     ids = [
         client.post("/api/units", json={"id": n, "name": n, "command": "x"}).json()[
@@ -255,9 +256,11 @@ def test_reorder_via_api(client):
     client.put(f"/api/units/{ids[0]}", json={"id": "a", "name": "a2", "command": "x"})
     assert [p["name"] for p in client.get("/api/units").json()] == ["c", "a2", "b"]
 
-    # 不正な本文は 422、未知 id は無視
+    # 不正な本文は 422、今の一覧と食い違う(画面の一覧が古い)ものは 409
     assert client.put("/api/units/order", json={"ids": "x"}).status_code == 422
-    assert client.put("/api/units/order", json={"ids": ["zzz"]}).status_code == 200
+    assert client.put("/api/units/order", json={"ids": ["zzz"]}).status_code == 409
+    r = client.put("/api/groups/order", json={"names": ["nope"]})
+    assert r.status_code == 409
 
 
 def test_groups_via_api(client):

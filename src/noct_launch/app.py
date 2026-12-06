@@ -309,7 +309,8 @@ class OrderIn(BaseModel):
 # /api/units/{unit_id} より前に定義すること(順序が逆だと "order" が unit_id として扱われる)
 @app.put("/api/units/order")
 def reorder_units(body: OrderIn):
-    manager.reorder(body.ids, body.groups)
+    with _http_errors():  # 画面の一覧が古い(ユニットの過不足など)は 409
+        manager.reorder(body.ids, body.groups)
     return [_view(p.id) for p in manager.list()]
 
 
@@ -354,7 +355,8 @@ def add_group(body: GroupIn):
 
 @app.put("/api/groups/order")
 def reorder_groups(body: GroupOrderIn):
-    manager.reorder_groups(body.names)
+    with _http_errors():  # 画面の一覧が古い(グループの過不足など)は 409
+        manager.reorder_groups(body.names)
     return manager.groups()
 
 

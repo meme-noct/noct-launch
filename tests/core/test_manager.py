@@ -67,17 +67,24 @@ def test_reorder_persists(tmp_path):
     assert _names(tmp_path) == ["c", "a", "b"]
 
 
-def test_reorder_ignores_unknown_duplicate_and_missing(tmp_path):
-    """画面の一覧が古いなどで不完全な id 列が届いても、
-    アプリが消えたり重複したりしないこと。
+@pytest.mark.parametrize(
+    "make_ids",
+    [
+        lambda a, b, c: [c, a],  # 足りない(別のタブで追加された)
+        lambda a, b, c: [c, a, b, "nope"],  # 余分(別のタブで削除・改名された)
+        lambda a, b, c: [c, a, a],  # 重複
+        lambda a, b, c: [],
+    ],
+)
+def test_reorder_rejects_stale_ids(tmp_path, make_ids):
+    """画面の古い一覧から作られた id 列は、推測で補って並べ替えず、エラーにして
+    何も変えないこと(食い違いを黙って吸収すると、意図しない並びが保存されるため)。
     """
     m = UnitManager(tmp_path)
-    c = [m.create(unit(SLEEPER, name=n)).id for n in "abc"][2]
-    # 未知 id・重複は無視。指定のなかった a, b は元の順で後ろへ
-    m.reorder(["nope", c, c])
-    assert _names(tmp_path) == ["c", "a", "b"]
-    m.reorder([])
-    assert _names(tmp_path) == ["c", "a", "b"]
+    ids = [m.create(unit(SLEEPER, name=n)).id for n in "abc"]
+    with pytest.raises(RuntimeError, match="最新ではなかった"):
+        m.reorder(make_ids(*ids))
+    assert _names(tmp_path) == ["a", "b", "c"]
 
 
 def _write_raw(home, entries: list[dict]) -> None:
@@ -191,21 +198,30 @@ def test_group_order_and_empty_groups_persist(tmp_path):
     m.add_group("dev")
     m.add_group("ops")
     p = m.create(unit(SLEEPER, group="dev"))
-    m.reorder_groups(["ops", "dev"])
+    m.reorder_groups(["ops", "dev", "Default"])
     m.delete(p.id)
     assert _groups_json(tmp_path) == ["ops", "dev", "Default"]
     assert UnitManager(tmp_path).groups() == ["ops", "dev", "Default"]
 
 
-def test_reorder_groups_ignores_unknown_duplicate_and_missing(tmp_path):
-    """画面の一覧が古いなどで不完全な名前の列が届いても、グループが消えたり
-    重複したりしないこと(ユニットの並べ替えと同じ規則)。
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["b", "Default"],  # 足りない
+        ["b", "Default", "a", "nope"],  # 余分
+        ["b", "b", "Default"],  # 重複(数は合っていても)
+    ],
+)
+def test_reorder_groups_rejects_stale_names(tmp_path, names):
+    """画面の古い一覧から作られた名前の列は、エラーにして何も変えないこと
+    (ユニットの並べ替えと同じ規則)。
     """
     m = UnitManager(tmp_path)
     for g in ("a", "b"):
         m.add_group(g)
-    m.reorder_groups(["nope", "b", "b"])
-    assert m.groups() == ["b", "Default", "a"]
+    with pytest.raises(RuntimeError, match="最新ではなかった"):
+        m.reorder_groups(names)
+    assert _groups_json(tmp_path) == ["Default", "a", "b"]
 
 
 def test_add_group_rejects_duplicate(tmp_path):
@@ -274,12 +290,11 @@ def test_delete_group_only_when_empty(tmp_path):
 
 
 def test_reorder_moves_program_to_other_group(tmp_path):
-    """ドラッグでの移動のように、並べ替えと同時に所属するグループを変えられ、
-    一覧に無いグループへ移した場合はグループの一覧にも足されること。
-    """
+    """ドラッグでの移動のように、並べ替えと同時に所属するグループを変えられること。"""
     m = UnitManager(tmp_path)
+    m.add_group("dev")
     a, b, c = (m.create(unit(SLEEPER, name=n)).id for n in "abc")
-    m.reorder([c, a, b], {a: "dev", "nope": "dev"})
+    m.reorder([c, a, b], {a: "dev"})
     m2 = UnitManager(tmp_path)
     assert [(p.name, p.group) for p in m2.list()] == [
         ("c", "Default"),
@@ -287,6 +302,19 @@ def test_reorder_moves_program_to_other_group(tmp_path):
         ("b", "Default"),
     ]
     assert m2.groups() == ["Default", "dev"]
+
+
+def test_reorder_rejects_move_to_stale_unit_or_group(tmp_path):
+    """移す先のグループ・移すユニットが今は無い(別のタブで削除・改名された)場合は、
+    グループを作り直したりせず、エラーにして何も変えないこと。
+    """
+    m = UnitManager(tmp_path)
+    a, b = (m.create(unit(SLEEPER, name=n)).id for n in "ab")
+    for groups in ({a: "gone"}, {"nope": "Default"}):
+        with pytest.raises(RuntimeError, match="最新ではなかった"):
+            m.reorder([b, a], groups)
+    assert _names(tmp_path) == ["a", "b"]
+    assert m.groups() == ["Default"]
 
 
 def test_create_and_update_add_new_group(tmp_path):
