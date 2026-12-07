@@ -30,7 +30,8 @@ class HomeError(RuntimeError):
 class DataPaths:
     """データフォルダ内の各ファイルのパス。
 
-    - `config/`: 設定ファイル(エンドユーザーが入力するもの・UI で編集するもの- `log/`: ログ
+    - `config/`: 設定ファイル(エンドユーザーが入力するもの・UI で編集するもの
+    - `log/`: ログ
     - 上記以外の、実行中に日常的に書き換わるデータは直下に置く
     """
 
@@ -60,11 +61,6 @@ class DataPaths:
     @property
     def templates_file(self) -> Path:
         return self.config_dir / "custom-templates.toml"
-
-    @property
-    def dotenv_file(self) -> Path:
-        """データフォルダ側の .env(リポジトリのルートに .env がないときだけ読む)。"""
-        return self.config_dir / ".env"
 
     # ---- 直下 ----
     @property
@@ -105,42 +101,25 @@ def _read_dotenv(path: Path) -> dict[str, str]:
 
 
 def default_home() -> Path:
-    """NOCT_LAUNCH_HOME(環境変数・.env)が相対パスなら HomeError
-    (起動したフォルダによって別のデータフォルダを使ってしまわないように)。
+    """データフォルダの場所。優先順は 環境変数 → リポジトリのルートの .env → OS 標準の場所。
+
+    .env の相対パスは、その .env のフォルダを基準に解決する。
+    環境変数に相対パスが入っていた場合は HomeError。
     """
     if value := os.environ.get(HOME_ENV):
-        return _absolute(value, f"環境変数 {HOME_ENV}")
-    repo_env = _repo_dotenv()
-    if not repo_env.is_file():
-        return Path(platformdirs.user_data_dir(APP_NAME, appauthor=False))
-    value = _read_dotenv(repo_env).get(HOME_ENV)
-    if not value:
-        return REPO_ROOT / "data"
-    return _absolute(value, f"{repo_env} の {HOME_ENV}")
+        if not Path(value).is_absolute():
+            raise HomeError(
+                f"環境変数 {HOME_ENV} は絶対パスで書いてください(現在の値: {value})"
+            )
+        return Path(value)
+    if value := read_dotenv().get(HOME_ENV):
+        return _repo_dotenv().parent / value
+    return Path(platformdirs.user_data_dir(APP_NAME, appauthor=False))
 
 
-def _absolute(value: str, where: str) -> Path:
-    if not Path(value).is_absolute():
-        raise HomeError(f"{where} は絶対パスで書いてください(現在の値: {value})")
-    return Path(value)
-
-
-def read_dotenv(paths: DataPaths) -> dict[str, str]:
-    """.env の値。リポジトリのルートの .env があればそれを、
-    なければ `<データフォルダ>/config/.env` を読む。
-
-    config/.env に NOCT_LAUNCH_HOME が書かれるケースには対応しておらず、 HomeError になる。
-    """
+def read_dotenv() -> dict[str, str]:
+    """リポジトリのルートの .env の値(なければ空)。データフォルダ側の .env は読まない。"""
     path = _repo_dotenv()
-    if path.is_file():
-        return _read_dotenv(path)
-    path = paths.dotenv_file
     if not path.is_file():
         return {}
-    values = _read_dotenv(path)
-    if HOME_ENV in values:
-        raise HomeError(
-            f"{path} には {HOME_ENV} を書けません。"
-            f"環境変数か、リポジトリのルートの .env で設定してください"
-        )
-    return values
+    return _read_dotenv(path)

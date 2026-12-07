@@ -33,7 +33,7 @@ def prepare_home(home: Path | None = None) -> tuple[DataPaths, dict[str, str]]:
     UnitManager より先に呼んで、エラーを利用者に見える形で出せる。
     """
     paths = DataPaths(home or default_home())
-    dotenv = read_dotenv(paths)
+    dotenv = read_dotenv()
     migrate.v1_4_migrate_layout(paths)
     paths.config_dir.mkdir(parents=True, exist_ok=True)
     return paths, dotenv
