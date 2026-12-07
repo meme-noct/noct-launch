@@ -1,4 +1,4 @@
-"""監査ログ: 操作ログ(data/operations.log)と拒否ログ(data/denied.log)。
+"""監査ログ: 操作ログ(log/operations.log)と拒否ログ(log/denied.log)。
 
 共通の親 AuditLog が、ファイルへの書き込み(日時付きの1行・ローテーション・
 書けなくても例外を出さない)を受け持ち、子が1行の書式を決める。
@@ -112,7 +112,7 @@ class AuditLog:
 
 
 class OperationLog(AuditLog):
-    """操作ログ(data/operations.log)。利用者の操作の記録。"""
+    """操作ログ(log/operations.log)。利用者の操作の記録。"""
 
     def record(
         self,
@@ -137,7 +137,7 @@ _DENIED_MAX_KEYS = 1000
 
 
 class DeniedLog(AuditLog):
-    """拒否ログ(data/denied.log)。不正なアクセスとして弾いたリクエストの記録。
+    """拒否ログ(log/denied.log)。不正なアクセスとして弾いたリクエストの記録。
 
     トークンを書かないよう、URL はクエリを除いたパスだけを受け取る。
     ブラウザの古いタブがランチャーの再起動後も2秒ごとに 401 を起こすので、

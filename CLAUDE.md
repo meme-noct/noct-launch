@@ -35,8 +35,9 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
 - `docs/roadmap.md`: 今後の予定と未解決の課題。
 - `docs/glossary.md`: 用語(文書・コード・UI で共通)。新しい概念に名前を付けるときは先に追加する。
 - 公開仕様(利用者・外部が依存するもの)は、変えるときに同じコミットで更新する。
-  - `docs/custom-commands.md`: カスタム型のコマンドの取り決め、既定テンプレートを使うための前提
+  - `README.md`: 初めてこのツールに触れた人に有用な情報を簡潔にまとめる
   - `docs/settings.md`: `settings.toml`
+  - `docs/custom-commands.md`: カスタム型のコマンドの取り決め、既定テンプレートを使うための前提
   - `docs/custom-templates.md`: `custom-templates.toml`(既定は `src/noct_launch/custom/default_templates.toml`)
 - 公開仕様の文書には、利用者に必要なことだけを書く。実現手段や内部の事情は `docs/design.md` かコードのコメントに書く。些末なワークアラウンドは、全体のドキュメントでなくコードのコメントに書く。
 
@@ -46,7 +47,6 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
 - テスト: `uv run pytest -q`。実際にプロセスを起動するので Windows 上でしか動かない。
 - JS のテスト: `npm test`(Node 22 以上。npm の依存はないので `npm install` は不要)。pytest とは別に実行する。
 - Lint / 整形: `uv run ruff check .` と `uv run ruff format .`(dev 依存。`--fix` で自動修正)
-- データ: `<repo>/data`(環境変数 `NOCT_LAUNCH_HOME` で変更)。ファイルの一覧は `docs/design.md`。
 
 ## 構成
 
@@ -66,12 +66,12 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
   - `manager.py`: 中核。ユニット設定とグループの保存・読み込み(`units.json` / `groups.json`)と、種類(CLI / カスタム型)別の特化モジュール(`UnitManager.cli_unit` / `UnitManager.custom_unit`)への振り分け。それぞれの担当クラスは共通する名前のメソッド(`start` / `stop` / `restart` / `status` / `read_log` / `open_terminal` / `forget` / `rename` など)を持つ。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が2秒ごとに CLI 型ユニットを計測させる。
   - `cli_unit.py`: CLI 型。プロセスの起動・停止、CPU・メモリの計測、`runs.json` による再接続、作業フォルダ・ターミナルを開く処理。
   - `models.py`: ユニット設定の型(`Unit` / `UnitIn` / `Commands`)と ID の検証。
-  - `logs.py`: ログファイル(`logs/`)の置き場所・一覧・掃除・改名・末尾の読み出し、見出し行(`=====`)の書き込みと、表示用のデコード(UTF-8 / OEM コードページの混在、ANSI の除去)。
+  - `logs.py`: ユニットログ(`log/units/`)の置き場所・一覧・掃除・改名・末尾の読み出し、見出し行(`=====`)の書き込みと、表示用のデコード(UTF-8 / OEM コードページの混在、ANSI の除去)。
   - `settings.py`: `settings.toml` の読み込みと雛形の生成(形式は公開仕様として `docs/settings.md`)。
   - `audit.py`: 操作ログ(`operations.log`)と拒否ログ(`denied.log`)。どちらもローテーションあり。`app.py` から使う。
-  - `migrate.py`: 旧形式のデータの移行(`programs.json` → `units.json`、`stats` → `metrics`)。互換のための処理はここに集める。
-  - `paths.py`: データフォルダの場所(`default_home`)と、その中のファイルの配置(`DataPaths`)。データフォルダ内のパスはここ以外で組み立てない。
-  - `files.py`: data/ 以下の設定ファイルの読み書きの定型(BOM 付きの読み込み、雛形の作成、JSON の安全な保存)。
+  - `migrate.py`: 旧形式のデータの移行(旧構成 → `config/`・`log/`、`programs.json` → `units.json`、`stats` → `metrics`)。互換のための処理はここに集める。
+  - `paths.py`: データフォルダの場所(`default_home`)と、その中のファイルの配置(`DataPaths`)、`.env` の読み込み(`os.environ` には入れない)。データフォルダ内のパスはここ以外で組み立てない。
+  - `files.py`: データフォルダ以下の設定ファイルの読み書きの定型(BOM 付きの読み込み、雛形の作成、JSON の安全な保存)。
 - `custom/`: カスタム型。コマンドの取り決めは公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
   - `controller.py`: 操作(起動・停止・再起動をスレッドで実行)、状態の取得、メトリクスのモニタ。`UnitManager.custom_unit` から使う。`loop` が(既定で)5秒ごとに状態コマンドを実行する。
   - `commands.py`: コマンドの実行とタイムアウト、メトリクスの解釈、実行時の状態 `CustomState`。

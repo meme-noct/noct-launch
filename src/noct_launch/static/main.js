@@ -114,7 +114,7 @@ function showKind() {
 $('#form').addEventListener('change', ev => { if (ev.target.name === 'kind') showKind(); });
 
 // ---- テンプレート(入力補助。どれを使ったかは保存しない) ----
-// 定義は既定と data/custom-templates.toml(docs/custom-templates.md)。編集ダイアログを開くたびに取得する。
+// テンプレート定義は編集ダイアログを開くたびに取得しなおしている。
 let templates = [];
 async function loadTemplates() {
   let warnings = [];

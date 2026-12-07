@@ -3,6 +3,7 @@
 import itertools
 import sys
 import time
+from pathlib import Path
 
 from noct_launch.core.models import Commands, UnitIn
 
@@ -47,6 +48,12 @@ def new_id() -> str:
 def unit(command: str, **kw) -> UnitIn:
     kw.setdefault("id", new_id())
     return UnitIn(name=kw.pop("name", "t"), command=command, **kw)
+
+
+def write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
+    """親フォルダ(データフォルダの config/ など)がまだなくても書けるようにして書く。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding=encoding)
 
 
 def wait_until(pred, timeout: float = 10.0, interval: float = 0.1):

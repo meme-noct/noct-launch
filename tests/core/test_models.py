@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from helpers import SLEEPER, custom_unit, unit
+from helpers import SLEEPER, custom_unit, unit, write_text
 from pydantic import ValidationError
 
 from noct_launch.core.manager import UnitManager
@@ -105,8 +105,10 @@ def test_units_json_format(tmp_path, env):
     """kind のない旧形式は CLI として読め、保存時には種類に関係しないフィールドを書かないこと
     (docs/custom-commands.md の units.json の形式)。
     """
-    DataPaths(tmp_path).units_file.write_text(
-        json.dumps([{"id": "old", "name": "old", "command": "x"}]), encoding="utf-8"
+    write_text(
+        DataPaths(tmp_path).units_file,
+        json.dumps([{"id": "old", "name": "old", "command": "x"}]),
+        encoding="utf-8",
     )
     m = UnitManager(tmp_path)
     assert m.get("old").kind == "cli"

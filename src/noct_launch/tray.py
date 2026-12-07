@@ -11,7 +11,8 @@ import uvicorn
 from PIL import Image, ImageDraw
 
 from .app import login_url
-from .core.paths import DataPaths, default_home
+from .core.manager import prepare_home
+from .core.paths import DataPaths, HomeError
 from .opener import open_when_ready
 
 MUTEX_NAME = "Local\\noct-launch-tray"
@@ -19,13 +20,14 @@ OPEN_EVENT_NAME = "Local\\noct-launch-tray-open"
 WAIT_OBJECT_0 = 0
 WAIT_TIMEOUT = 0x102
 ERROR_ALREADY_EXISTS = 183
+MB_ICONERROR = 0x10
 
 
-def redirect_std_streams() -> None:
+def redirect_std_streams(paths: DataPaths) -> None:
     """pythonw では stdout / stderr が None になるので、ログファイルに向ける。"""
     if sys.stdout is not None and sys.stderr is not None:
         return
-    path = DataPaths(default_home()).tray_log
+    path = paths.tray_log
     path.parent.mkdir(parents=True, exist_ok=True)
     # プロセス終了まで開いたままにする
     log = open(path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
@@ -80,7 +82,14 @@ def main() -> None:
     # 「UIを開く」でも常にトークン付きで開く(Cookie が消えていても入れるように)
     url = login_url(args.port)
 
-    redirect_std_streams()
+    # tray.log を開く前に行う(旧構成の tray.log を log/ に移すため)。
+    # 失敗はまだ tray.log に書けず、コンソールもないので、ダイアログで知らせる
+    try:
+        paths, _ = prepare_home()
+    except HomeError as e:
+        ctypes.windll.user32.MessageBoxW(None, str(e), "noct-launch", MB_ICONERROR)
+        return
+    redirect_std_streams(paths)
 
     # loopback のみ: 任意コマンドを実行できるアプリなので。
     # log_config=None: pythonw では sys.stdout / stderr が None になり、

@@ -13,6 +13,7 @@ from helpers import (
     custom_unit,
     unit,
     wait_until,
+    write_text,
 )
 
 from noct_launch.core.manager import UnitManager
@@ -91,7 +92,7 @@ def test_reorder_rejects_stale_ids(tmp_path, make_ids):
 def _write_raw(home, entries: list[dict]) -> None:
     import json
 
-    DataPaths(home).units_file.write_text(json.dumps(entries), encoding="utf-8")
+    write_text(DataPaths(home).units_file, json.dumps(entries), encoding="utf-8")
 
 
 def _raw(id: str, **kw) -> dict:
@@ -187,7 +188,7 @@ def test_load_groups_repairs(tmp_path, groups_json, expected):
     _write_raw(tmp_path, [_raw("a", group="dev"), _raw("b", group="ops")])
     if groups_json is not None:
         text = groups_json if isinstance(groups_json, str) else json.dumps(groups_json)
-        DataPaths(tmp_path).groups_file.write_text(text, encoding="utf-8")
+        write_text(DataPaths(tmp_path).groups_file, text, encoding="utf-8")
     assert UnitManager(tmp_path).groups() == expected
 
 
@@ -348,8 +349,10 @@ def test_duplicate_id_rejected(tmp_path):
     """同じ id のユニットができてログや状態が混ざるのを防ぐ。手で書かれた大文字の id とも、
     大文字小文字を無視して重複を判定すること(Windows のファイル名と同じ扱い)。
     """
-    DataPaths(tmp_path).units_file.write_text(
-        json.dumps([{"id": "Web", "name": "w", "command": "x"}]), encoding="utf-8"
+    write_text(
+        DataPaths(tmp_path).units_file,
+        json.dumps([{"id": "Web", "name": "w", "command": "x"}]),
+        encoding="utf-8",
     )
     m = UnitManager(tmp_path)
     with pytest.raises(RuntimeError, match="既に使われて"):
@@ -367,7 +370,7 @@ def test_load_accepts_bom(tmp_path):
     text = json.dumps(
         [{"id": "web", "name": "ウェブ", "command": "x"}], ensure_ascii=False
     )
-    DataPaths(tmp_path).units_file.write_text(text, encoding="utf-8-sig")
+    write_text(DataPaths(tmp_path).units_file, text, encoding="utf-8-sig")
     m = UnitManager(tmp_path)
     assert [(p.id, p.name) for p in m.list()] == [("web", "ウェブ")]
 
@@ -376,7 +379,8 @@ def test_load_keeps_existing_ids(tmp_path):
     """書式の制約を入れる前の units.json(自動生成の id や手で書いた id)が、
     そのまま読めて操作できること(既存の利用者の設定を壊さない)。
     """
-    DataPaths(tmp_path).units_file.write_text(
+    write_text(
+        DataPaths(tmp_path).units_file,
         json.dumps(
             [
                 {"id": "a1b2c3d4", "name": "old", "command": EXIT0},

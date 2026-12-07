@@ -12,6 +12,8 @@ dependencies = [
     "psutil>=6.0",
     "pystray>=0.19",
     "pillow>=10",
+    "platformdirs>=4",
+    "python-dotenv>=1",
 ]
 
 [dependency-groups]

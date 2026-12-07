@@ -12,6 +12,7 @@ from helpers import (
     wait_idle,
     wait_not_busy,
     wait_until,
+    write_text,
 )
 
 from noct_launch.core.manager import UnitManager
@@ -440,8 +441,10 @@ def test_op_timeout_kills_hung_operation(tmp_path):
     """設定した op_timeout を過ぎた起動コマンドが打ち切られ、
     失敗として一覧に出て、固まったプロセスが残らないこと。
     """
-    DataPaths(tmp_path).settings_file.write_text(
-        "[custom]\nop_timeout = 0.5\n", encoding="utf-8"
+    write_text(
+        DataPaths(tmp_path).settings_file,
+        "[custom]\nop_timeout = 0.5\n",
+        encoding="utf-8",
     )
     m = UnitManager(tmp_path)
     hang, ok = pyc("import time; time.sleep(60)"), pyc("pass")

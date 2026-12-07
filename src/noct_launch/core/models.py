@@ -39,15 +39,18 @@ COMMAND_KEYS: tuple[str, ...] = tuple(Commands.model_fields)
 RENAMED_COMMAND_KEYS = {"stats": "metrics"}
 
 
-# id の書式。ログのファイル名(logs/<id>.<日時>.log)や URL にそのまま使うので、
-# どの OS のファイル名でも問題にならない文字に限る。小文字だけにするのは、Windows
-# (と macOS の既定)のファイル名が大文字小文字を区別せず、ログが混ざるのを防ぐため
+# id の書式。ログのファイル名(<id>.<日時>.log)や URL にそのまま使うので、
+# どの OS のファイル名でも問題にならない文字に限る。
+#
+# 小文字だけにするのは、Windows(と macOS の既定)では
+# ファイル名の大文字小文字が区別されないので、
+# 万が一大文字小文字違いのユニットがあると想定外の動作が起こり得るため。
+# 先頭の "-" はコマンドのオプションと紛らわしいので禁止している。
 ID_MAX_LEN = 32
 _ID_RE = re.compile(rf"[a-z0-9_][a-z0-9_-]{{0,{ID_MAX_LEN - 1}}}")
 # 使えない id。Windows の予約デバイス名(拡張子を付けてもファイル名にできない)と、
 # API のパスと重なるもの(PUT /api/units/order は並べ替え)。
-# Unix 系の予約名("." と "..")は文字種で弾ける。先頭の "-" はコマンドの
-# オプションと紛らわしいので書式で禁止している
+# Unix 系の予約名("." と "..")は文字種の限定により入力できない。
 _RESERVED_IDS = frozenset(
     {"con", "prn", "aux", "nul", "order"}
     | {f"{d}{i}" for d in ("com", "lpt") for i in range(10)}

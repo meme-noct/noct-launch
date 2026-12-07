@@ -45,14 +45,14 @@ def write_marker(log: BinaryIO, text: str) -> None:
 
 
 class LogStore:
-    """logs/ 以下の、ユニットログのファイル。"""
+    """log/units/ 以下の、ユニットログのファイル。"""
 
     def __init__(self, log_dir: Path) -> None:
         self.dir = log_dir
         self.dir.mkdir(parents=True, exist_ok=True)
 
     def path(self, unit_id: str, stamp: str | None = None) -> Path:
-        """ログファイルのパス。起動ごとに logs/<id>.<YYYY-MM-DD_HHMMSS>.log を作る。
+        """ログファイルのパス。起動ごとに <id>.<YYYY-MM-DD_HHMMSS>.log を作る。
 
         子がランチャーを介さずファイルへ直接書く(ランチャーが終了しても書き続け
         られるように)ため、実行中にファイルを切り替えることはできない。

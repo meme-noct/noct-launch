@@ -5,6 +5,7 @@ import re
 import tomllib
 
 import pytest
+from helpers import write_text
 
 from noct_launch.core.manager import UnitManager
 from noct_launch.core.paths import DataPaths
@@ -101,8 +102,10 @@ def test_unknown_keys_and_sections_warn(tmp_path, caplog):
 
 def test_manager_reads_settings_from_home(tmp_path):
     """データフォルダ(NOCT_LAUNCH_HOME)の settings.toml が UnitManager に反映されること。"""
-    DataPaths(tmp_path).settings_file.write_text(
-        "[custom]\nop_timeout = 7\n", encoding="utf-8"
+    write_text(
+        DataPaths(tmp_path).settings_file,
+        "[custom]\nop_timeout = 7\n",
+        encoding="utf-8",
     )
     assert UnitManager(tmp_path).custom_unit.settings.op_timeout == 7.0
     assert UnitManager(tmp_path / "other").custom_unit.settings.op_timeout == 180.0
