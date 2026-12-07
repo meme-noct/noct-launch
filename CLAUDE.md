@@ -70,6 +70,7 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
   - `settings.py`: `settings.toml` の読み込みと雛形の生成(形式は公開仕様として `docs/settings.md`)。
   - `audit.py`: 操作ログ(`operations.log`)と拒否ログ(`denied.log`)。どちらもローテーションあり。`app.py` から使う。
   - `migrate.py`: 旧形式のデータの移行(`programs.json` → `units.json`、`stats` → `metrics`)。互換のための処理はここに集める。
+  - `paths.py`: データフォルダの場所(`default_home`)と、その中のファイルの配置(`DataPaths`)。データフォルダ内のパスはここ以外で組み立てない。
   - `files.py`: data/ 以下の設定ファイルの読み書きの定型(BOM 付きの読み込み、雛形の作成、JSON の安全な保存)。
 - `custom/`: カスタム型。コマンドの取り決めは公開仕様として `docs/custom-commands.md` にまとめてあり、変えるときは同じコミットで更新する。
   - `controller.py`: 操作(起動・停止・再起動をスレッドで実行)、状態の取得、メトリクスのモニタ。`UnitManager.custom_unit` から使う。`loop` が(既定で)5秒ごとに状態コマンドを実行する。

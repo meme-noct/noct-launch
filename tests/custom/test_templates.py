@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from noct_launch.app import TOKEN, app
 from noct_launch.core.manager import UnitManager
+from noct_launch.core.paths import DataPaths
 from noct_launch.custom.templates import USE_RE, ensure_user_file, load_templates
 
 MINIMAL = """
@@ -233,7 +234,7 @@ def test_api_templates_rereads_file_each_time(client, tmp_path):
     """
     r = client.get("/api/templates").json()
     assert [t["id"] for t in r["templates"]] == DEFAULT_IDS
-    (tmp_path / "custom-templates.toml").write_text(MINIMAL, encoding="utf-8")
+    DataPaths(tmp_path).templates_file.write_text(MINIMAL, encoding="utf-8")
     r = client.get("/api/templates").json()
     assert [t["id"] for t in r["templates"]] == [*DEFAULT_IDS, "mine"]
     assert r["warnings"] == []
@@ -268,4 +269,4 @@ def test_manager_creates_templates_file(tmp_path):
     """UnitManager の起動でデータフォルダに custom-templates.toml が作られること。"""
 
     UnitManager(tmp_path)
-    assert (tmp_path / "custom-templates.toml").exists()
+    assert DataPaths(tmp_path).templates_file.exists()

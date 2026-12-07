@@ -16,6 +16,7 @@ from helpers import (
 )
 
 from noct_launch.core.manager import UnitManager
+from noct_launch.core.paths import DataPaths
 
 # ---- 保存と並び順 ------------------------------------------------------------
 
@@ -90,7 +91,7 @@ def test_reorder_rejects_stale_ids(tmp_path, make_ids):
 def _write_raw(home, entries: list[dict]) -> None:
     import json
 
-    (home / "units.json").write_text(json.dumps(entries), encoding="utf-8")
+    DataPaths(home).units_file.write_text(json.dumps(entries), encoding="utf-8")
 
 
 def _raw(id: str, **kw) -> dict:
@@ -134,7 +135,7 @@ def test_load_repairs_bad_order(tmp_path, orders, expected):
     m.reorder([p.id for p in m.list()])
     import json
 
-    saved = json.loads((tmp_path / "units.json").read_text(encoding="utf-8"))
+    saved = json.loads(DataPaths(tmp_path).units_file.read_text(encoding="utf-8"))
     assert [d["order"] for d in saved] == [0, 1, 2]
     assert _names(tmp_path) == expected
 
@@ -143,7 +144,7 @@ def test_load_repairs_bad_order(tmp_path, orders, expected):
 
 
 def _groups_json(home) -> list:
-    return json.loads((home / "groups.json").read_text(encoding="utf-8"))
+    return json.loads(DataPaths(home).groups_file.read_text(encoding="utf-8"))
 
 
 def test_old_units_go_to_default_group(tmp_path):
@@ -186,7 +187,7 @@ def test_load_groups_repairs(tmp_path, groups_json, expected):
     _write_raw(tmp_path, [_raw("a", group="dev"), _raw("b", group="ops")])
     if groups_json is not None:
         text = groups_json if isinstance(groups_json, str) else json.dumps(groups_json)
-        (tmp_path / "groups.json").write_text(text, encoding="utf-8")
+        DataPaths(tmp_path).groups_file.write_text(text, encoding="utf-8")
     assert UnitManager(tmp_path).groups() == expected
 
 
@@ -347,7 +348,7 @@ def test_duplicate_id_rejected(tmp_path):
     """同じ id のユニットができてログや状態が混ざるのを防ぐ。手で書かれた大文字の id とも、
     大文字小文字を無視して重複を判定すること(Windows のファイル名と同じ扱い)。
     """
-    (tmp_path / "units.json").write_text(
+    DataPaths(tmp_path).units_file.write_text(
         json.dumps([{"id": "Web", "name": "w", "command": "x"}]), encoding="utf-8"
     )
     m = UnitManager(tmp_path)
@@ -366,7 +367,7 @@ def test_load_accepts_bom(tmp_path):
     text = json.dumps(
         [{"id": "web", "name": "ウェブ", "command": "x"}], ensure_ascii=False
     )
-    (tmp_path / "units.json").write_text(text, encoding="utf-8-sig")
+    DataPaths(tmp_path).units_file.write_text(text, encoding="utf-8-sig")
     m = UnitManager(tmp_path)
     assert [(p.id, p.name) for p in m.list()] == [("web", "ウェブ")]
 
@@ -375,7 +376,7 @@ def test_load_keeps_existing_ids(tmp_path):
     """書式の制約を入れる前の units.json(自動生成の id や手で書いた id)が、
     そのまま読めて操作できること(既存の利用者の設定を壊さない)。
     """
-    (tmp_path / "units.json").write_text(
+    DataPaths(tmp_path).units_file.write_text(
         json.dumps(
             [
                 {"id": "a1b2c3d4", "name": "old", "command": EXIT0},
@@ -407,7 +408,7 @@ def test_rename_moves_logs_and_state(tmp_path):
     assert [p.id for p in m.list()] == ["new-a", "bbb"]
     assert m.status("new-a")["state"] == "exited"
     assert "bye" in m.read_log("new-a")
-    logs = [p.name for p in (tmp_path / "logs").iterdir()]
+    logs = [p.name for p in DataPaths(tmp_path).unit_logs_dir.iterdir()]
     assert logs and all(n.startswith("new-a.") for n in logs)
     assert [p.id for p in UnitManager(tmp_path).list()] == ["new-a", "bbb"]
 

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from helpers import SLEEPER
 
 from noct_launch.app import TOKEN, app
+from noct_launch.core.paths import DataPaths
 
 
 @pytest.fixture
@@ -97,7 +98,7 @@ def test_denied_requests_are_logged_without_token(anon, tmp_path):
     anon.post("/api/units", headers={"Origin": "http://evil.example"}, json={})
     anon.post("/api/units", headers={"Sec-Fetch-Site": "cross-site"}, json={})
 
-    text = (tmp_path / "denied.log").read_text(encoding="utf-8")
+    text = DataPaths(tmp_path).denied_log.read_text(encoding="utf-8")
     assert "secret-guess" not in text and "?token" not in text
     reasons = [ln.split(" ")[2] for ln in text.splitlines()]  # 日付・時刻の次
     assert reasons == ["bad-token", "no-token", "bad-host", "bad-origin", "cross-site"]
@@ -221,7 +222,7 @@ def test_operations_are_recorded(client, tmp_path):
     client.put("/api/units/s", json={"id": "t", "name": "s", "command": SLEEPER})
     client.delete("/api/units/t")
 
-    lines = (tmp_path / "operations.log").read_text(encoding="utf-8").splitlines()
+    lines = DataPaths(tmp_path).operations_log.read_text(encoding="utf-8").splitlines()
     # 日時(日付と時刻)と、末尾の接続元(client=...)を除く
     got = [ln.split(" ", 2)[2].split(" client=")[0] for ln in lines]
     assert all(' ua="' in ln and " client=" in ln for ln in lines)

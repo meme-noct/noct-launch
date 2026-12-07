@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from noct_launch.core.manager import UnitManager
 from noct_launch.core.models import Commands, UnitIn
+from noct_launch.core.paths import DataPaths
 
 
 @pytest.mark.parametrize(
@@ -104,13 +105,13 @@ def test_units_json_format(tmp_path, env):
     """kind のない旧形式は CLI として読め、保存時には種類に関係しないフィールドを書かないこと
     (docs/custom-commands.md の units.json の形式)。
     """
-    (tmp_path / "units.json").write_text(
+    DataPaths(tmp_path).units_file.write_text(
         json.dumps([{"id": "old", "name": "old", "command": "x"}]), encoding="utf-8"
     )
     m = UnitManager(tmp_path)
     assert m.get("old").kind == "cli"
     m.create(custom_unit(env[1]))
-    saved = json.loads((tmp_path / "units.json").read_text(encoding="utf-8"))
+    saved = json.loads(DataPaths(tmp_path).units_file.read_text(encoding="utf-8"))
     assert saved[0]["kind"] == "cli" and "commands" not in saved[0]
     assert saved[1]["kind"] == "custom" and "command" not in saved[1]
     assert saved[1]["commands"]["status"] == env[1]["status"]

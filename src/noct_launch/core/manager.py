@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import threading
 import time
 from collections.abc import Iterable
@@ -21,15 +20,8 @@ from .cli_unit import CliUnitController
 from .files import read_user_text, write_json
 from .logs import LogStore
 from .models import DEFAULT_GROUP, Unit, UnitIn, check_group
+from .paths import DataPaths, default_home
 from .settings import ensure_settings_file, load_settings
-
-
-def default_home() -> Path:
-    # 既定はリポジトリ直下の data/(src/noct_launch/core/manager.py の3つ上がリポジトリ)
-    return Path(
-        os.environ.get("NOCT_LAUNCH_HOME", Path(__file__).resolve().parents[3] / "data")
-    )
-
 
 SAMPLE_INTERVAL = 2.0  # seconds
 
@@ -66,33 +58,33 @@ def _check_same_members(current: Iterable[str], wanted: list[str]) -> None:
 
 class UnitManager:
     def __init__(self, home: Path | None = None) -> None:
-        self.home = home or default_home()
-        self.units_file = self.home / "units.json"
+        self.paths = DataPaths(home or default_home())
+        self.units_file = self.paths.units_file
         # 旧形式(programs.json)からの移行。読み込みより前に行う
         migrate.migrate_units_file(self.units_file)
         # グループの並び順(空のグループも含む)。ユニットの所属は units.json の group
-        self.groups_file = self.home / "groups.json"
-        self.logs = LogStore(self.home / "logs")
+        self.groups_file = self.paths.groups_file
+        self.logs = LogStore(self.paths.unit_logs_dir)
         self.logs.purge()
         self._lock = threading.RLock()
         self._units: dict[str, Unit] = {}
         self._groups: list[str] = []
         self._stop_evt = threading.Event()
         # CLI 型の実行時の状態
-        self.cli_unit = CliUnitController(self.home / "runs.json", self.logs, self.get)
+        self.cli_unit = CliUnitController(self.paths.runs_file, self.logs, self.get)
         # ランチャー設定。起動時に1回だけ読む(変えたら再起動が必要)
         # ファイルがなければ、既定値をコメントで書いた雛形を作る
-        ensure_settings_file(self.home / "settings.toml")
+        ensure_settings_file(self.paths.settings_file)
         # カスタム型の実行時の状態
         self.custom_unit = CustomUnitController(
-            load_settings(self.home / "settings.toml"),
+            load_settings(self.paths.settings_file),
             self.logs,
             self.get,
             self.list,
             self._stop_evt,
         )
         # テンプレート定義も同様に、なければ既定のコピー(コメントアウト)を作る
-        templates.ensure_user_file(self.home / "custom-templates.toml")
+        templates.ensure_user_file(self.paths.templates_file)
         self._load()
         self._load_groups()
         self.cli_unit.restore({p.id for p in self._units.values() if p.kind == "cli"})

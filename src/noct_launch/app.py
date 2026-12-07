@@ -85,8 +85,8 @@ denied: DeniedLog | None = None
 async def lifespan(app: FastAPI):
     global manager, audit, denied
     manager = UnitManager()
-    audit = OperationLog(manager.home / "operations.log")
-    denied = DeniedLog(manager.home / "denied.log")
+    audit = OperationLog(manager.paths.operations_log)
+    denied = DeniedLog(manager.paths.denied_log)
     for loop in (manager.sampler_loop, manager.custom_loop):
         threading.Thread(target=loop, daemon=True).start()
     yield
@@ -279,7 +279,7 @@ def static_js(name: str):
 @app.get("/api/templates")
 def list_templates():
     """カスタム型のテンプレート(編集画面用)。開くたびに読み直す。"""
-    templates, warnings = load_templates(manager.home / "custom-templates.toml")
+    templates, warnings = load_templates(manager.paths.templates_file)
     return {"templates": templates, "warnings": warnings}
 
 

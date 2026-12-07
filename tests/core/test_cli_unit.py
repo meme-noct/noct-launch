@@ -14,6 +14,7 @@ from helpers import BREAKABLE, EXIT0, EXIT3, PY, SLEEPER, TREE, pyc, unit, wait_
 
 from noct_launch.core import cli_unit
 from noct_launch.core.manager import UnitManager
+from noct_launch.core.paths import DataPaths
 
 # ---- 起動・停止・計測 --------------------------------------------------------
 
@@ -244,7 +245,9 @@ def test_survives_launcher_kill_and_reattaches(tmp_path, monkeypatch):
         assert "got break" in m.read_log(unit_id)
         assert not psutil.pid_exists(child)
         # 止めたものは次の起動で再接続しない
-        assert json.loads((tmp_path / "runs.json").read_text(encoding="utf-8")) == {}
+        assert (
+            json.loads(DataPaths(tmp_path).runs_file.read_text(encoding="utf-8")) == {}
+        )
     finally:
         _kill_tree(child)
 
@@ -270,7 +273,7 @@ def test_reattached_unit_reports_exit_code(tmp_path):
 
 def _write_runs(home: Path, data) -> None:
     text = data if isinstance(data, str) else json.dumps(data)
-    (home / "runs.json").write_text(text, encoding="utf-8")
+    DataPaths(home).runs_file.write_text(text, encoding="utf-8")
 
 
 def test_reattach_rejects_reused_or_dead_pid(tmp_path):
@@ -302,7 +305,7 @@ def test_reattach_rejects_reused_or_dead_pid(tmp_path):
     assert m2.status(dead)["state"] == "stopped"
     m2.stop_all()  # 管理下にないので何も起きない
     assert me.is_running()
-    assert json.loads((tmp_path / "runs.json").read_text(encoding="utf-8")) == {}
+    assert json.loads(DataPaths(tmp_path).runs_file.read_text(encoding="utf-8")) == {}
 
 
 @pytest.mark.parametrize(

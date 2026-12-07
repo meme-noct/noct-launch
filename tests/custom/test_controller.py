@@ -15,6 +15,7 @@ from helpers import (
 )
 
 from noct_launch.core.manager import UnitManager
+from noct_launch.core.paths import DataPaths
 from noct_launch.custom import controller
 
 
@@ -439,7 +440,7 @@ def test_op_timeout_kills_hung_operation(tmp_path):
     """設定した op_timeout を過ぎた起動コマンドが打ち切られ、
     失敗として一覧に出て、固まったプロセスが残らないこと。
     """
-    (tmp_path / "settings.toml").write_text(
+    DataPaths(tmp_path).settings_file.write_text(
         "[custom]\nop_timeout = 0.5\n", encoding="utf-8"
     )
     m = UnitManager(tmp_path)

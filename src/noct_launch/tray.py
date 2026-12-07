@@ -11,7 +11,7 @@ import uvicorn
 from PIL import Image, ImageDraw
 
 from .app import login_url
-from .core.manager import default_home
+from .core.paths import DataPaths, default_home
 from .opener import open_when_ready
 
 MUTEX_NAME = "Local\\noct-launch-tray"
@@ -25,10 +25,10 @@ def redirect_std_streams() -> None:
     """pythonw では stdout / stderr が None になるので、ログファイルに向ける。"""
     if sys.stdout is not None and sys.stderr is not None:
         return
-    home = default_home()
-    home.mkdir(parents=True, exist_ok=True)
+    path = DataPaths(default_home()).tray_log
+    path.parent.mkdir(parents=True, exist_ok=True)
     # プロセス終了まで開いたままにする
-    log = open(home / "tray.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+    log = open(path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
     if sys.stdout is None:
         sys.stdout = log
     if sys.stderr is None:
@@ -68,7 +68,7 @@ def main() -> None:
     # すべてのハンドルが閉じられると、イベントは自動的に破棄される。
     open_event = kernel32.CreateEventW(None, False, False, OPEN_EVENT_NAME)
     if not open_event:
-        #イベント生成失敗。不審なので自動復旧せず止める
+        # イベント生成失敗。不審なので自動復旧せず止める
         raise ctypes.WinError(ctypes.get_last_error())
 
     # 二重起動防止
