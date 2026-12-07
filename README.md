@@ -40,7 +40,7 @@ uv run noct-launch
 
 ポートを変えたい場合は bat 内の `ArgumentList` に `'--port','N'` を追記してください。
 
-トレイアイコンのメニューから「UIを開く」「終了」ができます。ポート変更は `--port N` です。
+トレイアイコンのメニューから「UIを開く」「終了」ができます。
 
 
 ## ランチャー全体の設定
@@ -48,14 +48,14 @@ uv run noct-launch
 データの保存先は規定では `~/AppData/Local/noct-launch` になります。
 環境変数もしくはリポジトリルートの.envの `NOCT_LAUNCH_HOME` で変更できます。
 
-カスタム型のタイムアウトや取得間隔を変えたいときは、データフォルダの `config/settings.toml` を編集します。
+カスタム型のタイムアウトや取得間隔を変えたいときは、データフォルダの `config/settings.toml`(初回起動時に自動で生成)を編集します。
 
 ```toml
 [custom]
 op_timeout = 300   # 起動・停止・再起動コマンドのタイムアウト(秒。既定 180)
 ```
 
-## 保存するデータ
+## データフォルダの構成
 
 - `config`
   - `settings.toml`: ランチャー全体設定
