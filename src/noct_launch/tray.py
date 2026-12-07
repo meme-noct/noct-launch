@@ -85,7 +85,7 @@ def main() -> None:
     # tray.log を開く前に行う(旧構成の tray.log を log/ に移すため)。
     # 失敗はまだ tray.log に書けず、コンソールもないので、ダイアログで知らせる
     try:
-        paths, _ = prepare_home()
+        paths = prepare_home()
     except HomeError as e:
         ctypes.windll.user32.MessageBoxW(None, str(e), "noct-launch", MB_ICONERROR)
         return

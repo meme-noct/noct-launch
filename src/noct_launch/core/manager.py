@@ -20,23 +20,24 @@ from .cli_unit import CliUnitController
 from .files import read_user_text, write_json
 from .logs import LogStore
 from .models import DEFAULT_GROUP, Unit, UnitIn, check_group
-from .paths import DataPaths, default_home, read_dotenv
+from .paths import DataPaths, default_home
 from .settings import ensure_settings_file, load_settings
 
 SAMPLE_INTERVAL = 2.0  # seconds
 
 
-def prepare_home(home: Path | None = None) -> tuple[DataPaths, dict[str, str]]:
-    """データフォルダの場所を決め、.env を読み、旧構成から移す。
+def prepare_home(home: Path | None = None) -> DataPaths:
+    """データフォルダの場所を決め、旧形式のデータを移行する(移行の入口はここだけ)。
 
-    失敗したら HomeError(メッセージは利用者向け)。何度呼んでもよいので、入口(トレイ版)が
-    UnitManager より先に呼んで、エラーを利用者に見える形で出せる。
+    失敗したら HomeError(メッセージは利用者向け)。何度呼んでもよいので、入口(コンソール版・
+    トレイ版)が UnitManager より先に呼んで、エラーを利用者に見える形で出せる。
     """
     paths = DataPaths(home or default_home())
-    dotenv = read_dotenv()
+    # 構成の移行が先(直下の programs.json を config/ に移してから、units.json に移行する)
     migrate.v1_4_migrate_layout(paths)
     paths.config_dir.mkdir(parents=True, exist_ok=True)
-    return paths, dotenv
+    migrate.v1_3_migrate_units_file(paths.units_file)
+    return paths
 
 
 def _coerce_order(v: object) -> float:
@@ -71,11 +72,9 @@ def _check_same_members(current: Iterable[str], wanted: list[str]) -> None:
 
 class UnitManager:
     def __init__(self, home: Path | None = None) -> None:
-        # .env の値。今はここで使うキーがない(NOCT_LAUNCH_HOME は default_home が読む)
-        self.paths, self.dotenv = prepare_home(home)
+        # 旧形式のデータの移行も、ここで読み込みより前に済ませる
+        self.paths = prepare_home(home)
         self.units_file = self.paths.units_file
-        # 旧形式(programs.json)からの移行。読み込みより前に行う
-        migrate.v1_3_migrate_units_file(self.units_file)
         # グループの並び順(空のグループも含む)。ユニットの所属は units.json の group
         self.groups_file = self.paths.groups_file
         self.logs = LogStore(self.paths.unit_logs_dir)

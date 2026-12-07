@@ -47,6 +47,7 @@ def test_relative_home_in_dotenv_is_relative_to_dotenv(repo):
     write_text(repo / ".env", f"{HOME_ENV}=./data\n")
     assert default_home() == repo / "data"
 
+
 def test_without_dotenv_uses_user_data_dir(repo):
     """.env も環境変数もなければ、OS の標準のアプリデータの場所を使うこと。
     appauthor を省くと Windows では noct-launch\\noct-launch と二重になるので、それも防ぐ。

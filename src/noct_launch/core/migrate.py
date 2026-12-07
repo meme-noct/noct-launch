@@ -101,12 +101,18 @@ def v1_3_migrate_units_file(units_file: Path) -> None:
 
     units.json が既にあれば何もしない(旧ファイルにも触れない)。移すときに、
     改名したコマンドのキーも書き換える。旧ファイルが JSON として読めなければ
-    ValueError を投げ、どちらのファイルにも触れない(読めない設定を黙って捨てないため)。
+    HomeError を投げ、どちらのファイルにも触れない(読めない設定を黙って捨てないため)。
     """
     old = units_file.with_name(LEGACY_UNITS_FILE)
     if units_file.exists() or not old.exists():
         return
-    data = json.loads(read_user_text(old))
+    try:
+        data = json.loads(read_user_text(old))
+    except ValueError as e:  # UnicodeDecodeError も含む
+        raise HomeError(
+            f"{old} を JSON として読めないため、{units_file.name} に移行できません: {e}。"
+            "ファイルを直してから、もう一度起動してください"
+        ) from e
     if isinstance(data, list):
         data = [_rename_command_keys(d) for d in data]
     # 先に新しいファイルを書く。途中で落ちても、旧ファイルが残っていれば次の起動でやり直せる

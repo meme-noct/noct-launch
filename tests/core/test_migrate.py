@@ -75,10 +75,11 @@ def test_old_file_with_bom_is_migrated(tmp_path):
 
 def test_broken_old_file_is_left_untouched(tmp_path):
     """読めない旧ファイルを移行したことにして捨てないこと(起動を止めて、利用者が
-    直せるようにファイルをそのまま残す。移行前の版と同じ扱い)。
+    直せるようにファイルをそのまま残す)。HomeError にするのは、入口(特にコンソールの
+    ないトレイ版)で利用者に見える形で知らせるため。
     """
     _write_old(tmp_path, "not json")
-    with pytest.raises(ValueError):
+    with pytest.raises(HomeError, match="programs.json"):
         v1_3_migrate_units_file(tmp_path / "units.json")
     assert (tmp_path / "programs.json").read_text(encoding="utf-8") == "not json"
     assert not (tmp_path / "units.json").exists()
