@@ -63,7 +63,8 @@ Windows 専用のランチャー。常駐 CLI プログラムや仮想環境(VM�
     - `morphdom.js`: 同梱した外部ライブラリ(MIT)。編集禁止、アップデート時はファイルごと差し替える
 - `core/`
   - `manager.py`: 中核。ユニット設定とグループの保存・読み込み(`units.json` / `groups.json`)と、種類(CLI / カスタム型)別の特化モジュール(`UnitManager.cli_unit` / `UnitManager.custom_unit`)への振り分け。それぞれの担当クラスは共通する名前のメソッド(`start` / `stop` / `restart` / `status` / `read_log` / `open_terminal` / `forget` / `rename` など)を持つ。`RLock` でスレッドセーフにしてある。デーモンスレッド(`sampler_loop`)が2秒ごとに CLI 型ユニットを計測させる。
-  - `cli_unit.py`: CLI 型。プロセスの起動・停止、CPU・メモリの計測、`runs.json` による再接続、作業フォルダ・ターミナルを開く処理。
+  - `cli_unit.py`: CLI 型。プロセスの起動・停止、CPU・メモリの計測、前回の起動から動き続けているプロセスへの再接続、作業フォルダ・ターミナルを開く処理。
+  - `runs.py`: 実行情報(`runs.json`)の読み書きと、保存したプロセスが本人か(作成時刻が一致するか)の照合。プロセスの制御はしない。
   - `models.py`: ユニット設定の型(`Unit` / `UnitIn` / `Commands`)と ID の検証。
   - `logs.py`: ユニットログ(`log/units/`)の置き場所・一覧・掃除・改名・末尾の読み出し、見出し行(`=====`)の書き込みと、表示用のデコード(UTF-8 / OEM コードページの混在、ANSI の除去)。
   - `settings.py`: `settings.toml` の読み込みと雛形の生成。

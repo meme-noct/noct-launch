@@ -13,12 +13,10 @@ import json
 import logging
 from pathlib import Path
 
-import psutil
-
-from .cli_unit import CREATE_TIME_TOLERANCE
 from .files import read_user_text, write_json
 from .models import RENAMED_COMMAND_KEYS
 from .paths import DataPaths, HomeError
+from .runs import RunsFile, process_create_time
 
 log = logging.getLogger(__name__)
 
@@ -91,22 +89,11 @@ def _running_cli_units(runs_file: Path) -> list[str]:
     判定は CliUnitController.restore と同じ。実行情報が読めなければ、再接続もされないので
     実行中のものはない扱い。
     """
-    try:
-        data = json.loads(runs_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    if not isinstance(data, dict):
-        return []
-    running = []
-    for unit_id, rec in data.items():
-        try:
-            pid, create_time = int(rec["pid"]), float(rec["create_time"])
-            actual = psutil.Process(pid).create_time()
-        except (KeyError, TypeError, ValueError, psutil.Error):
-            continue
-        if abs(actual - create_time) <= CREATE_TIME_TOLERANCE:
-            running.append(f"{unit_id}(PID {pid})")
-    return running
+    return [
+        f"{unit_id}(PID {rec.pid})"
+        for unit_id, rec in RunsFile(runs_file).load().items()
+        if rec.is_same_process(process_create_time(rec.pid))
+    ]
 
 
 def v1_3_migrate_units_file(units_file: Path) -> None:

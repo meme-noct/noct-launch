@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import collections
-import json
 import os
 import shutil
 import subprocess
@@ -22,15 +21,12 @@ import psutil
 from ..win import foreground, winproc
 from ..win.procutil import clean_env, default_cwd, kill_all, popen_command, tree
 from ..win.winproc import AttachedProcess
-from .files import write_json
 from .logs import LogStore, write_marker
 from .models import HISTORY_LEN, RENAME_WHILE_RUNNING, Unit
+from .runs import RunRecord, RunsFile, process_create_time
 
 NCPU = psutil.cpu_count() or 1
 STOP_TIMEOUT = 30.0  # 穏やかな停止(CTRL_BREAK)を待つ秒数。超えたら強制終了
-# 再接続時に、保存したプロセス作成時刻と一致とみなす誤差(秒)。
-# 同じ値を同じ API で読むので本来は完全一致する。PID の使い回しを見分けるためのもの
-CREATE_TIME_TOLERANCE = 0.01
 _ERROR_ACCESS_DENIED = 5
 
 
@@ -67,7 +63,7 @@ class CliUnitController:
         self, runs_file: Path, logs: LogStore, get_unit: Callable[[str], Unit]
     ) -> None:
         # 実行情報。ランチャーを起動し直したときの再接続に使う
-        self.runs_file = runs_file
+        self._runs_file = RunsFile(runs_file)
         self._logs = logs
         self._get_unit = get_unit  # 未知の id なら KeyError
         # start が確認から登録までを通して持つので、中で他のメソッドを呼べるよう RLock
@@ -111,65 +107,39 @@ class CliUnitController:
         """前回の起動から動き続けているプロセスを、再び管理下に置く(ランチャーの起動時)。
 
         unit_ids は今の CLI 型ユニットの id。PID は使い回されるので、プロセス作成時刻も
-        一致したものだけを本人とみなす。実行情報が壊れていても起動は止めない
-        (再接続できないだけ)。
+        一致したものだけを本人とみなす(RunRecord.is_same_process)。実行情報が
+        壊れていても起動は止めない(再接続できないだけ)。
         """
-        try:
-            data = json.loads(self.runs_file.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return
-        except (OSError, ValueError):
-            data = {}
-        if not isinstance(data, dict):
-            data = {}
+        records = self._runs_file.load()
         with self._lock:
-            for unit_id, rec in data.items():
-                if unit_id not in unit_ids:
-                    continue
-                try:
-                    run = self._reattach(
-                        int(rec["pid"]),
-                        float(rec["create_time"]),
-                        float(rec["started_at"]),
-                    )
-                except (KeyError, TypeError, ValueError):
-                    continue
-                if run:
+            for unit_id, rec in records.items():
+                if unit_id in unit_ids and (run := self._reattach(rec)):
                     self._runs[unit_id] = run
             self._save_runs()  # 再接続できなかった実行情報を消す
 
     @staticmethod
-    def _reattach(os_pid: int, create_time: float, started_at: float) -> Run | None:
+    def _reattach(rec: RunRecord) -> Run | None:
         # 先にハンドルを開く。開いている間は PID が使い回されないので、
         # その後の作成時刻の照合が確かになる
-        proc = AttachedProcess.open(os_pid)
+        proc = AttachedProcess.open(rec.pid)
         if not proc:
             return None
-        try:
-            actual = psutil.Process(os_pid).create_time()
-        except psutil.Error:
-            actual = None
-        if (
-            proc.poll() is not None
-            or actual is None
-            or abs(actual - create_time) > CREATE_TIME_TOLERANCE
+        if proc.poll() is not None or not rec.is_same_process(
+            process_create_time(rec.pid)
         ):
             proc.close()
             return None
-        return Run(proc=proc, started_at=started_at, create_time=create_time)
+        return Run(proc=proc, started_at=rec.started_at, create_time=rec.create_time)
 
     def _save_runs(self) -> None:
         with self._lock:
-            data = {
-                unit_id: {
-                    "pid": r.proc.pid,
-                    "create_time": r.create_time,
-                    "started_at": r.started_at,
+            self._runs_file.save(
+                {
+                    unit_id: RunRecord(r.proc.pid, r.create_time, r.started_at)
+                    for unit_id, r in self._runs.items()
+                    if r.create_time is not None and r.running()
                 }
-                for unit_id, r in self._runs.items()
-                if r.create_time is not None and r.running()
-            }
-            write_json(self.runs_file, data)
+            )
 
     # ---- 起動・停止 ------------------------------------------------------
     def start(self, unit_id: str) -> None:
@@ -192,12 +162,11 @@ class CliUnitController:
             # 終了したときに子の書き込みが失敗し、子が落ちることがあるため
             with self._logs.open_run(unit_id, "start", unit.command, started_at) as log:
                 proc = self._spawn(unit.command, unit.cwd, env, log)
-            try:
-                create_time = psutil.Process(proc.pid).create_time()
-            except psutil.Error:  # 既に終了している。再接続の対象にしない
-                create_time = None
+            # 取れない(既に終了している)ときは None で、再接続の対象にしない
             self._runs[unit_id] = Run(
-                proc=proc, started_at=started_at, create_time=create_time
+                proc=proc,
+                started_at=started_at,
+                create_time=process_create_time(proc.pid),
             )
             self._save_runs()
 
