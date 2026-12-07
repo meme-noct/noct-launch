@@ -13,7 +13,7 @@ from noct_launch.core.settings import Settings, ensure_settings_file, load_setti
 
 
 def test_defaults_without_file(tmp_path):
-    """設定ファイルがなくても動き、既定値(docs/settings.md)が使われること。"""
+    """設定ファイルがなくても動き、既定値が使われること。"""
     s = load_settings(tmp_path / "settings.toml")
     assert s == Settings(
         op_timeout=180, check_timeout=10, check_interval=5, transition_timeout=60

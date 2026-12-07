@@ -43,12 +43,12 @@ uv run noct-launch
 トレイアイコンのメニューから「UIを開く」「終了」ができます。ポート変更は `--port N` です。
 
 
-## 設定
+## ランチャー全体の設定
 
 データの保存先は規定では `~/AppData/Local/noct-launch` になります。
 環境変数もしくはリポジトリルートの.envの `NOCT_LAUNCH_HOME` で変更できます。
 
-カスタム型のタイムアウトや取得間隔を変えたいときは、データフォルダの `config/settings.toml` を編集します(ランチャー再起動で反映)。設定できるキーと既定値は [docs/settings.md](docs/settings.md) を参照してください。
+カスタム型のタイムアウトや取得間隔を変えたいときは、データフォルダの `config/settings.toml` を編集します。
 
 ```toml
 [custom]

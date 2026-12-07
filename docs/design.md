@@ -10,7 +10,6 @@
 | 用語(文書・コード・UI で共通) | [glossary.md](glossary.md) |
 | カスタム型のコマンド・状態・メトリクス、既定テンプレートを使うための前提 | [custom-commands.md](custom-commands.md) |
 | `units.json` / `groups.json` の形式・ID の書式・グループの規則 | この文書の「ユニットの種類」「グループ」「ユニットの ID」(内部仕様。利用者向けには公開していない) |
-| `settings.toml`(タイムアウト・取得間隔) | [settings.md](settings.md) |
 | テンプレートの形式 | [custom-templates.md](custom-templates.md) |
 | 既定のテンプレート(Hyper-V・docker の各コマンドと注釈) | `src/noct_launch/custom/default_templates.toml` |
 | プロセス制御・コンソールまわりの細かい事情 | 該当コードのコメント |
@@ -230,5 +229,5 @@ UTF-8。読み込むときは BOM があってもよい(保存するときは BO
 
 ## 仮定
 
-- カスタム型の状態・メトリクスの取得間隔は5秒(PowerShell や wsl.exe の起動コストを考えて、CLI の2秒より長くした)。各タイムアウトの既定値と変更方法は [settings.md](settings.md)。
+- カスタム型の状態・メトリクスの取得間隔は5秒(PowerShell や wsl.exe の起動コストを考えて、CLI の2秒より長くした)。
 - メトリクスコマンドの出力形式は、CPU(%)とメモリを JSON 1行で出すもの([custom-commands.md](custom-commands.md))。

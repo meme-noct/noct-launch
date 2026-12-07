@@ -26,7 +26,7 @@
 
 ## コマンド
 
-タイムアウトと取得間隔は `settings.toml` で変えられます([docs/settings.md](settings.md))。表は既定値です。
+タイムアウトと取得間隔は `settings.toml` で変えられます。下表の値は既定値です。
 
 コマンドは**どれも任意**です(1つ以上は設定が必要)。未設定の場合、そのコマンドに対応する操作はできません。
 
@@ -120,6 +120,6 @@ wsl -d Ubuntu -e sh -c "s=$(docker inspect -f '{{.State.Status}}' web) || exit 1
 ### Hyper-V テンプレートの注意
 
 - `Stop-VM` は `-Force` なしで実行するので、ゲストへの穏やかなシャットダウンになります。ゲストに Hyper-V の統合サービス(Linux では hv_utils や `hyperv-daemons` など)が必要です。入っていない場合は失敗します。電源を落とす動作でよければ、停止コマンドに `-TurnOff` を足してください。
-- `Stop-VM` は完全に停止するまで結果を返しません。時間がかかる場合は、`settings.toml` の `op_timeout` を長くしてください([docs/settings.md](settings.md))。
+- `Stop-VM` は完全に停止するまで結果を返しません。時間がかかる場合は、`settings.toml` の `op_timeout` を長くしてください。
 - 昇格して実行する内容は `units.json` の文字列そのものです。UAC のダイアログには「Windows PowerShell」としか出ないので、起動の ps1 のパスと同様に、`units.json` を書き換えられない状態を保ってください。
 - VM 名には、引用符・バッククォート・`$`・バックスラッシュ・連続した空白を使えません。
