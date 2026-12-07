@@ -4,6 +4,7 @@ CLI 型の起動・停止・計測・再接続は test_cli_unit.py。
 """
 
 import json
+import re
 
 import psutil
 import pytest
@@ -16,8 +17,11 @@ from helpers import (
     write_text,
 )
 
-from noct_launch.core.manager import UnitManager
+from noct_launch.core.manager import STALE_LIST, UnitManager
 from noct_launch.core.paths import DataPaths
+
+# 文言を変えてもテストが追従するように、定数そのものと照合する
+STALE = re.escape(STALE_LIST)
 
 # ---- 保存と並び順 ------------------------------------------------------------
 
@@ -84,7 +88,7 @@ def test_reorder_rejects_stale_ids(tmp_path, make_ids):
     """
     m = UnitManager(tmp_path)
     ids = [m.create(unit(SLEEPER, name=n)).id for n in "abc"]
-    with pytest.raises(RuntimeError, match="最新ではなかった"):
+    with pytest.raises(RuntimeError, match=STALE):
         m.reorder(make_ids(*ids))
     assert _names(tmp_path) == ["a", "b", "c"]
 
@@ -221,7 +225,7 @@ def test_reorder_groups_rejects_stale_names(tmp_path, names):
     m = UnitManager(tmp_path)
     for g in ("a", "b"):
         m.add_group(g)
-    with pytest.raises(RuntimeError, match="最新ではなかった"):
+    with pytest.raises(RuntimeError, match=STALE):
         m.reorder_groups(names)
     assert _groups_json(tmp_path) == ["Default", "a", "b"]
 
@@ -313,7 +317,7 @@ def test_reorder_rejects_move_to_stale_unit_or_group(tmp_path):
     m = UnitManager(tmp_path)
     a, b = (m.create(unit(SLEEPER, name=n)).id for n in "ab")
     for groups in ({a: "gone"}, {"nope": "Default"}):
-        with pytest.raises(RuntimeError, match="最新ではなかった"):
+        with pytest.raises(RuntimeError, match=STALE):
             m.reorder([b, a], groups)
     assert _names(tmp_path) == ["a", "b"]
     assert m.groups() == ["Default"]
